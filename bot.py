@@ -4,6 +4,9 @@ from email.utils import formatdate
 from io import BytesIO
 import httpx
 import asyncio
+import sys
+import mini
+from telegram import WebAppInfo
 import logging
 from storage import Store
 from contextlib import nullcontext
@@ -643,17 +646,19 @@ def format_pair_block(item):
     place = " · ".join(html.escape(room) for room in rooms)
     details = [item["kind"], *teachers]
     if item["subgroup"]:
-        details.append(f"подгруппа {item['subgroup']}")
+        details.append(f"подгр. {item['subgroup']}")
     return (
-        f"<b>{html.escape(item['subject'])}</b>\n{start}–{end}"
-        + (f" · <b>{place}</b>" if place else "")
-        + "\n"
+        f"<b>{start} – {end}</b>"
+        + (f"   ·   📍 {place}" if place else "")
+        + f"\n<b>{html.escape(item['subject'])}</b>\n"
+        + "<i>"
         + html.escape(" · ".join(details))
+        + "</i>"
     )
 
 
 def format_day_section_header(day_title, subtitle=None):
-    header = f"<b>{html.escape(day_title.capitalize())}</b>"
+    header = f"🗓 <b>{html.escape(day_title.capitalize())}</b>"
     return header + ("\n" + html.escape(subtitle) if subtitle else "")
 
 
@@ -666,7 +671,7 @@ def format_day_text(parsed: dict, group: str, target_dt: datetime, label: str, s
     if not week_key:
         return f"{header}\n\n<i>На эту дату в файле нет расписания.</i>"
     if not lessons:
-        return f"{header}\n\n<i>пар нет</i>"
+        return f"{header}\n\n<i>Занятий нет</i>"
 
     cards = [format_pair_block(item) for item in lessons]
     return header + "\n\n" + "\n\n".join(cards)
@@ -686,7 +691,7 @@ def format_week_text(parsed: dict, group: str, target_dt: datetime, subgroup=Non
         if not resolve_week_key(parsed, cur_dt, group):
             parts.append("<i>На эту дату в файле нет расписания.</i>")
         elif not lessons:
-            parts.append("<i>пар нет</i>")
+            parts.append("<i>Занятий нет</i>")
         else:
             for item in lessons:
                 parts.append(format_pair_block(item))
@@ -919,7 +924,7 @@ def exam_screen(files, group, data):
         )
     if data.startswith("exam:"):
         group = data.split(":", 1)[1]
-    lines = [f"<b>Экзамены · {html.escape(group)}</b>", "Зимняя сессия 2026/27"]
+    lines = [f"🎓 <b>Экзамены  ·  {html.escape(group)}</b>", "Зимняя сессия 2026/27"]
     events, links = set(), []
     keys = {search_key(n.split("(")[0]) for n in group.split(",")}
     for url, groups in files.items():
@@ -932,11 +937,13 @@ def exam_screen(files, group, data):
                     )
     for date, clock, title, teacher, room in sorted(events):
         stamp = datetime.fromisoformat(date).strftime("%d.%m.%Y")
-        lines.extend(["", f"<b>{stamp} · {html.escape(clock or 'время уточняется')}</b>", html.escape(title)])
+        lines.extend(
+            ["", f"🗓 <b>{stamp} · {html.escape(clock or 'время уточняется')}</b>", html.escape(title)]
+        )
         if teacher:
             lines.append(html.escape(teacher))
         if room:
-            lines.append("Ауд. " + html.escape(room))
+            lines.append("📍 Ауд. " + html.escape(room))
     if any("втз463с" == k for k in keys):
         lines.append("\nПо микропроцессорам в файле указана дата вне текущей сессии. Уточни её на кафедре.")
     if not events:
@@ -947,7 +954,7 @@ def exam_screen(files, group, data):
     rows = [[("Все группы", "exlist:0")]] if names else []
     if data.startswith("exam:"):
         rows.append([("Моя группа", "view:exams")])
-    return "\n".join(lines), keyboard(*rows, [("Назад", "schedule")])
+    return "\n".join(lines), keyboard(*rows, [("‹ Расписание", "schedule"), ("⌂ Главная", "back_menu")])
 
 
 def format_semwork_list_text(parsed: dict, group: str, rec: dict) -> str:
@@ -955,7 +962,7 @@ def format_semwork_list_text(parsed: dict, group: str, rec: dict) -> str:
     group_notes = (rec.get("sem_notes") or {}).get(group) or {}
 
     lines = [
-        "<b>Семестровые работы (заметки)</b>",
+        "📝 <b>Заметки по предметам</b>",
         f"<i>Группа: {html.escape(group)}</i>",
     ]
     if not subjects:
@@ -963,7 +970,8 @@ def format_semwork_list_text(parsed: dict, group: str, rec: dict) -> str:
     else:
         for subj in subjects:
             notes = group_notes.get(subj) or []
-            lines.append(f"• <b>{html.escape(subj)}</b>")
+            if notes:
+                lines.append(f"\n<b>{html.escape(subj)}</b>")
             for n_item in notes:
                 lines.append(f"   — {html.escape(note_label(n_item))}")
 
@@ -1165,9 +1173,22 @@ def keyboard(*rows):
 
 def main_menu_keyboard():
     return keyboard(
-        [("Сегодня", "view:today"), ("Завтра", "view:tomorrow")],
-        [("Расписание", "schedule"), ("Мои работы", "works")],
-        [("Настройки", "settings")],
+        [("Сегодня", "view:today"), ("Завтра", "view:tomorrow"), ("Неделя", "view:week")],
+        [("📅 Расписание", "schedule"), ("🎓 Экзамены", "view:exams")],
+        [("📝 Мои работы", "works"), ("🔔 Уведомления", "alerts")],
+        [("🔎 Преподаватели", "lookup:teacher"), ("⚙️ Настройки", "settings")],
+    )
+
+
+def with_mini(markup):
+    button = InlineKeyboardButton("Открыть Mini App  ↗", web_app=WebAppInfo(mini.URL))
+    return InlineKeyboardMarkup([[button], *markup.inline_keyboard])
+
+
+def day_keys(offset):
+    return keyboard(
+        [("‹ День", f"day:{offset - 1}"), ("Сегодня", "view:today"), ("День ›", f"day:{offset + 1}")],
+        [("Вся неделя", "view:week"), ("⌂ Главная", "back_menu")],
     )
 
 
@@ -1181,7 +1202,7 @@ def home_screen(parsed, rec, now):
         rec.pop("directory", None)
         return "Выбери группу или нажми «Найти группу» и введи её номер.", groups_keyboard(parsed["groups"])
     subgroup = rec.get("subgroup")
-    header = f"<b>{html.escape(group)}</b> · " + (f"подгруппа {subgroup}" if subgroup else "обе подгруппы")
+    header = f"🎓 <b>ВолгГТУ  ·  {html.escape(group)}</b>" + (f"  ·  {subgroup} подгр." if subgroup else "")
     header += "\n" + format_ru_date_with_weekday(now).capitalize()
     lessons = get_active_lessons_for_date(parsed, group, now, subgroup)
     current = []
@@ -1193,14 +1214,19 @@ def home_screen(parsed, rec, now):
         elif start > now:
             upcoming.append((start, item))
     if current:
-        parts = [f"Сейчас · до {end:%H:%M}\n{format_pair_block(item)}" for end, item in current]
+        parts = [
+            f"🟢 <b>Идёт пара</b>  ·  ещё {max(1, int((end - now).total_seconds() + 59) // 60)} мин\n\n{format_pair_block(item)}"
+            for end, item in current
+        ]
     elif upcoming:
         start = upcoming[0][0]
         minutes = (int((start - now).total_seconds()) + 59) // 60
         prior = [item["last"] for item in lessons if lesson_bounds(now, item)[1] <= now]
         gap = prior and upcoming[0][1]["first"] > max(prior) + 1
         label = f"Окно до {start:%H:%M}" if gap else f"Следующая пара · через {minutes} мин"
-        parts = [label] + [format_pair_block(item) for when, item in upcoming if when == start]
+        parts = ["🕒 <b>" + label + "</b>\n"] + [
+            format_pair_block(item) for when, item in upcoming if when == start
+        ]
     else:
         parts = [
             "На сегодня всё."
@@ -1215,11 +1241,16 @@ def home_screen(parsed, rec, now):
                 continue
             future = get_active_lessons_for_date(parsed, group, day, subgroup)
             if future:
-                parts.append(f"Следующая пара · {day:%d.%m}")
+                parts.append(f"\n🗓 <b>Следующая пара  ·  {day:%d.%m}</b>")
                 parts.extend(
                     format_pair_block(item) for item in future if item["first"] == future[0]["first"]
                 )
                 break
+    if current and upcoming:
+        parts.append(f"\nДалее в {upcoming[0][0]:%H:%M}  ·  {html.escape(upcoming[0][1]['subject'])}")
+    tasks = open_tasks(rec)
+    if tasks:
+        parts.append(f"\n📝 {datetime.fromisoformat(tasks[0][0]):%d.%m}  ·  {html.escape(tasks[0][1])}")
     return header + "\n\n" + "\n".join(parts), main_menu_keyboard()
 
 
@@ -1228,23 +1259,23 @@ def section_screen(section, parsed, rec, now):
     if section == "back_menu" or group not in parsed["groups"]:
         return home_screen(parsed, rec, now)
     if section == "schedule":
-        return "<b>Расписание</b> · " + html.escape(group), keyboard(
+        return "📅 <b>Расписание</b>  ·  " + html.escape(group), keyboard(
             [("Вся неделя", "view:week")],
             [("До конца дня", "remaining"), ("Следующая пара", "view:next")],
             [("Поиск по предмету", "search"), ("Изменения", "changes:0")],
             [("Преподаватели", "lookup:teacher"), ("Общее окно", "lookup:gap")],
             [("Экзамены", "view:exams"), ("Оригиналы", "sources")],
-            [("Назад", "back_menu")],
+            [("⌂ Главная", "back_menu")],
         )
     if section == "settings":
         subgroup = rec.get("subgroup") or "обе"
-        return "<b>Настройки</b>", keyboard(
+        return "⚙️ <b>Настройки</b>\nВыбери группу, подгруппу или время уведомлений.", keyboard(
             [(f"Группа · {group}", "change_group"), (f"Подгруппа · {subgroup}", "subgroups")],
             [("Уведомления", "alerts"), ("Связь с админом", "menu_support")],
-            [("Назад", "back_menu")],
+            [("⌂ Главная", "back_menu")],
         )
     tasks = open_tasks(rec)
-    lines = ["<b>Мои работы</b> · " + html.escape(group)]
+    lines = ["📝 <b>Мои работы</b>  ·  " + html.escape(group)]
     rows = []
     if tasks:
         due, subject, ident, body = tasks[0]
@@ -1255,7 +1286,10 @@ def section_screen(section, parsed, rec, now):
     else:
         lines.append("Открытых дедлайнов нет.")
     rows.extend(
-        [[("Все дедлайны", "tasks:0"), ("Заметки по предметам", "menu_semwork")], [("Назад", "back_menu")]]
+        [
+            [("Все дедлайны", "tasks:0"), ("Заметки по предметам", "menu_semwork")],
+            [("⌂ Главная", "back_menu")],
+        ]
     )
     return "\n".join(lines), keyboard(*rows)
 
@@ -1266,7 +1300,7 @@ def alert_settings(rec):
     before = f"за {lead} мин" if lead else "выкл."
     deadlines = rec.get("deadline_time") or "выкл."
     return (
-        "<b>Уведомления</b>\nВремя по Волгограду. Выбери, что настроить.",
+        "🔔 <b>Уведомления</b>\nВремя по Волгограду. Каждый тип можно отключить отдельно.",
         keyboard(
             [(f"Расписание дня · {daily}", "menu_time")],
             [(f"Перед парой · {before}", "lead_menu")],
@@ -1901,6 +1935,14 @@ async def show_page(bot, chat_id, rec, pages, markup, index):
         nav = page_navigation("screen", index, len(pages), 1)
         rows = list(markup.inline_keyboard) if markup else []
         markup = InlineKeyboardMarkup(list(keyboard(*nav).inline_keyboard) + rows)
+    if (
+        markup
+        and int(chat_id) > 0
+        and any(
+            b.callback_data in ("schedule", "lookup:group") for row in markup.inline_keyboard for b in row
+        )
+    ):
+        markup = with_mini(markup)
     old = rec.get("last_bot_message_ids") or []
     kwargs = dict(chat_id=chat_id, text=pages[index], parse_mode="HTML", reply_markup=markup)
     if old:
@@ -1957,6 +1999,8 @@ async def menu_cmd(update, context):
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
+    if not update.callback_query:
+        rec["last_bot_message_ids"] = []
     rec.update(awaiting_time=False, awaiting_sem_note=None)
     rec.pop("input_mode", None)
     if update.message:
@@ -1975,11 +2019,17 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
+    if not update.callback_query:
+        rec["last_bot_message_ids"] = []
     parsed = context.bot_data["parsed"]
 
     await delete_message_safe(context.bot, chat_id, update.message.message_id)
 
     mode = rec.get("input_mode")
+    if txt == "1" and not rec.get("awaiting_sem_note") and not mode and not rec.get("awaiting_time"):
+        return await send_long_message(
+            context.bot, chat_id, *home_screen(parsed, rec, datetime.now(TZ)), users=users, uid=uid, rec=rec
+        )
     if mode in {"teacher", "group", "gap"}:
         rec["directory"] = [mode, txt]
         text, kb = directory_results(parsed, rec)
@@ -2108,6 +2158,8 @@ async def group_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
+    if not update.callback_query:
+        rec["last_bot_message_ids"] = []
     rec["awaiting_time"] = False
     rec["awaiting_sem_note"] = None
     rec.pop("input_mode", None)
@@ -2132,6 +2184,8 @@ async def today_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
+    if not update.callback_query:
+        rec["last_bot_message_ids"] = []
     rec["awaiting_sem_note"] = None
     rec.pop("input_mode", None)
     rec["awaiting_time"] = False
@@ -2184,7 +2238,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     users = await db(store.users, str(update.effective_user.id))
     rec = get_user_record(users, uid, chat_id)
+    if not update.callback_query:
+        rec["last_bot_message_ids"] = []
 
+    if clicked_msg_id not in rec.get("last_bot_message_ids", []):
+        rec["last_bot_message_ids"] = []
+        if data.startswith(("screen:", "sem_clear:", "done:", "finish:", "pick:", "directory:")):
+            data = "back_menu"
     if data.startswith("screen:"):
         state = rec.get("screen_pages")
         if state and clicked_msg_id in rec.get("last_bot_message_ids", []):
@@ -2524,15 +2584,18 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     rec["awaiting_sem_note"] = None
     now = datetime.now(TZ)
-    if data == "view:today":
-        text = format_day_text(parsed, group, now, "Сегодня", rec.get("subgroup"))
-        kb = back_to("back_menu")
-    elif data == "view:tomorrow":
-        text = format_day_text(parsed, group, now + timedelta(days=1), "Завтра", rec.get("subgroup"))
-        kb = back_to("back_menu")
+    if data in ("view:today", "view:tomorrow") or re.fullmatch(r"day:-?\d{1,4}", data):
+        offset = int(data[4:]) if data.startswith("day:") else int(data == "view:tomorrow")
+        offset = max(-365, min(365, offset))
+        label = {-1: "Вчера", 0: "Сегодня", 1: "Завтра"}.get(offset, "Расписание")
+        text = format_day_text(parsed, group, now + timedelta(days=offset), label, rec.get("subgroup"))
+        kb = day_keys(offset)
     elif data == "view:week":
         text = format_week_text(parsed, group, now, rec.get("subgroup"))
-        kb = back_to("schedule")
+        kb = keyboard(
+            [("Сегодня", "view:today"), ("Завтра", "view:tomorrow")],
+            [("‹ Расписание", "schedule"), ("⌂ Главная", "back_menu")],
+        )
     elif data == "view:exams" or data.startswith(("exam:", "exlist:")):
         text, kb = exam_screen(context.bot_data.get("exams", {}), group, data)
     else:
@@ -2833,6 +2896,13 @@ async def handle_bot_error(update, context):
     await alert(context, "Ошибка бота · " + type(error).__name__)
 
 
+async def start_web(app):
+    try:
+        await mini.start(app, sys.modules[__name__])
+    except Exception as exc:
+        logging.exception("Mini App · ошибка запуска %s", type(exc).__name__)
+
+
 def main() -> None:
     try:
         asyncio.get_running_loop()
@@ -2847,6 +2917,8 @@ def main() -> None:
     app = (
         Application.builder()
         .token(BOT_TOKEN)
+        .post_init(start_web)
+        .post_shutdown(mini.stop)
         .concurrent_updates(16)
         .rate_limiter(AIORateLimiter(overall_max_rate=23, max_retries=1))
         .build()
@@ -2872,7 +2944,7 @@ def main() -> None:
         )
     )
     app.add_handler(CommandHandler("start", serialized(start_cmd)))
-    app.add_handler(CommandHandler("menu", serialized(menu_cmd)))
+    app.add_handler(CommandHandler(["menu", "app"], serialized(menu_cmd)))
     app.add_handler(CommandHandler("group", serialized(group_cmd)))
     app.add_handler(CommandHandler("today", serialized(today_cmd)))
     app.add_handler(CommandHandler("broadcast", serialized(broadcast_cmd)))
