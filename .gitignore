@@ -1,0 +1,12 @@
+data/
+.env
+.env.*
+users*.json
+*.db
+*.sqlite*
+broadcast_state.json
+schedule_history.json
+__pycache__/
+*.log
+*.tmp
+schedules/

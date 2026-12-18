@@ -1,4 +1,5 @@
-python-telegram-bot[job-queue]>=21.0
-pandas>=2.0.0
-xlrd>=2.0.1
-openpyxl>=3.1.0
+python-telegram-bot[job-queue,rate-limiter]>=22.5,<23
+xlrd>=2.0.2
+openpyxl>=3.1
+psycopg[binary]>=3.2,<4
+tzdata

@@ -5,6 +5,10 @@ from io import BytesIO
 import httpx
 import asyncio
 import logging
+from storage import Store
+from contextlib import nullcontext
+from collections import Counter, OrderedDict
+from telegram.ext import AIORateLimiter
 import zipfile
 from functools import wraps
 from pathlib import Path
@@ -32,7 +36,9 @@ from telegram.ext import (
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 EXCEL_FILE = os.path.join(BOT_DIR, "ОН_ФТКМ_3 курс(3).xls")
-USERS_FILE = os.path.join(BOT_DIR, "users.json")
+DATA = Path(os.environ.get("DATA_DIR") or Path(BOT_DIR) / "data")
+store = Store(DATA, os.getenv("BOT_DATABASE_URL", "").strip())
+db = asyncio.to_thread
 DEFAULT_SEND_TIME_STR = "07:30"
 ADMIN_USERNAME = "vipkaza_x"
 TZ = ZoneInfo("Europe/Volgograd")
@@ -111,9 +117,7 @@ def normalize_pair_key(raw_label: str) -> str:
     return " ".join(str(raw_label).split())
 
 
-def _iter_dates_in_range(
-    d1: int, m1: int, d2: int, m2: int, year: int = 2026
-) -> list[tuple[int, int]]:
+def _iter_dates_in_range(d1: int, m1: int, d2: int, m2: int, year: int = 2026) -> list[tuple[int, int]]:
     res: list[tuple[int, int]] = []
     try:
         start_dt = datetime(year, m1, d1)
@@ -155,22 +159,6 @@ def extract_explicit_dates(text: str) -> list[tuple[int, int]]:
     return found
 
 
-def load_users() -> dict:
-    if os.path.exists(USERS_FILE):
-        with open(USERS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
-
-
-def save_users(data: dict) -> None:
-    tmp = str(USERS_FILE) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, USERS_FILE)
-
-
 SUBJECT_ALIASES = {
     "МЕТАЛОВЕДЕНИЕ СВАРКИ": "МЕТАЛЛОВЕДЕНИЕ СВАРКИ",
     "МЕТАЛЛУРГИЧЕСКИЕ ПРОЦЕССЫ В СВАРКИ": "МЕТАЛЛУРГИЧЕСКИЕ ПРОЦЕССЫ В СВАРКЕ",
@@ -196,7 +184,6 @@ def merge_subject_notes(groups):
         for alias, title in SUBJECT_ALIASES.items():
             if alias in notes and isinstance(notes[alias], list):
                 notes.setdefault(title, []).extend(notes.pop(alias))
-
 
 
 def get_user_record(users: dict, uid: str, chat_id: int | None = None) -> dict:
@@ -249,8 +236,7 @@ def read_lesson(sheet, row, col, right, slots, index, group_left, group_right, s
     # Some entries put dates and the teacher in the next pair's rows.
     if index + 1 < len(slots):
         second = slots[index + 1]
-        continuation = [cell_text(sheet, r, c) for r in range(second, second + 3)
-                        for c in range(left, stop)]
+        continuation = [cell_text(sheet, r, c) for r in range(second, second + 3) for c in range(left, stop)]
         if any(v and v not in {".", "`"} for v in continuation) and not any(
             subject_title(v) for v in continuation
         ):
@@ -281,7 +267,7 @@ def read_lesson(sheet, row, col, right, slots, index, group_left, group_right, s
     half = (col - group_left) // 2 + 1 if right - col == 2 else None
     base = dict(subject=subject, first=first_hour, last=last_hour, kind=kind, meta=meta)
     if len(dates) == 2 and dates[0][0] != dates[1][0]:
-        return [dict(base, subgroup=(c-group_left)//2+1, dates=days) for c, days in dates]
+        return [dict(base, subgroup=(c - group_left) // 2 + 1, dates=days) for c, days in dates]
     return [dict(base, subgroup=half, dates=[d for _, days in dates for d in days])]
 
 
@@ -307,11 +293,12 @@ class ModernSheet:
     def __init__(self, sheet):
         self.sheet = sheet
         self.nrows, self.ncols = sheet.max_row, sheet.max_column
-        self.merged_cells = [(m.min_row-1, m.max_row, m.min_col-1, m.max_col)
-                             for m in sheet.merged_cells.ranges]
+        self.merged_cells = [
+            (m.min_row - 1, m.max_row, m.min_col - 1, m.max_col) for m in sheet.merged_cells.ranges
+        ]
 
     def cell_value(self, row, col):
-        value = self.sheet.cell(row+1, col+1).value
+        value = self.sheet.cell(row + 1, col + 1).value
         if isinstance(value, int):
             return float(value)
         return "" if value is None else value
@@ -320,6 +307,7 @@ class ModernSheet:
 def collect_sheets(raw):
     if raw.startswith(b"PK"):
         import openpyxl
+
         book = openpyxl.load_workbook(BytesIO(raw), data_only=True)
         try:
             for sheet in book.worksheets:
@@ -364,6 +352,18 @@ def parse_schedule(filepath, raw=None):
             continue
         if part and part["calendar_weeks"]:
             merge_catalog(catalog, part)
+            header = " ".join(
+                cell_text(sheet, r, c) for r in range(min(9, sheet.nrows)) for c in range(sheet.ncols)
+            )
+            faculty = re.search(r"\b(ФТКМ|ФАТ|ФЭВТ|ФТПП|ФЭУ|ХТФ|ФАСТИВ|ВКФ|ММФ|ФПИК)\b", header.upper())
+            for group in part["groups"]:
+                if faculty:
+                    catalog.setdefault("faculty", {})[group] = faculty[1]
+                elif "ВЕЧЕРНЕГО ТЕХНОЛОГИЧЕСКОГО ФАКУЛЬТЕТА" in header.upper():
+                    catalog.setdefault("faculty", {})[group] = "ВТФ"
+                course = re.search(r"[-– ]\s*([1-6])", group)
+                if course:
+                    catalog.setdefault("course", {})[group] = course[1]
     if not catalog.get("groups"):
         raise UnsupportedSchedule("Нет поддерживаемых листов расписания")
     return catalog
@@ -374,7 +374,16 @@ def teacher_names(item):
         if "зал" in value.casefold() or re.search(r"\d", value):
             continue
         name = re.sub(r"^(?:(?:ст|доц|проф|преп|асс)\.\s*)+", "", value, flags=re.I)
-        if name.casefold() in {"английский", "немецкий", "французский", "вакансия", "руководитель", "испанский", "китайский", "итальянский"}:
+        if name.casefold() in {
+            "английский",
+            "немецкий",
+            "французский",
+            "вакансия",
+            "руководитель",
+            "испанский",
+            "китайский",
+            "итальянский",
+        }:
             continue
         if re.fullmatch(r"[А-ЯЁ][а-яё-]{2,}(?:\s*[А-ЯЁ]\.\s*[А-ЯЁ]\.?)?", name):
             yield name
@@ -429,9 +438,13 @@ def read_catalog(filepath, folder):
             print(f"Пропущен файл {file.name}: {type(exc).__name__}", flush=True)
             continue
         digest.update(hashlib.sha256(raw).digest())
+        for key in ("faculty", "course"):
+            parsed.setdefault(key, {}).update(part.get(key, {}))
         for group in part["groups"]:
             merge_catalog(parsed, dict(part, groups=[group], calendar_weeks=part["calendars"][group]))
     parsed["groups"].sort(key=search_key)
+    for field in ("faculty", "course"):
+        parsed[field] = {g: parsed[field][g] for g in parsed["groups"] if g in parsed[field]}
     parsed["skipped"] = skipped
     build_index(parsed)
     return parsed, digest.hexdigest()
@@ -455,9 +468,15 @@ def sync_catalog(folder):
             except httpx.HTTPError:
                 errors += 1
         for url in sorted(found):
-            dest = folder / (hashlib.sha256(url.encode()).hexdigest() + Path(urlparse(url).path).suffix.lower())
+            dest = folder / (
+                hashlib.sha256(url.encode()).hexdigest() + Path(urlparse(url).path).suffix.lower()
+            )
             try:
-                headers = {"If-Modified-Since": formatdate(dest.stat().st_mtime, usegmt=True)} if dest.exists() else {}
+                headers = (
+                    {"If-Modified-Since": formatdate(dest.stat().st_mtime, usegmt=True)}
+                    if dest.exists()
+                    else {}
+                )
                 response = client.get(url, headers=headers)
                 if response.status_code == 304:
                     continue
@@ -485,43 +504,52 @@ async def refresh_catalog(context):
     context.bot_data["sync"] = f"Ссылок на таблицы: {found} · ошибок загрузки или разбора: {errors}"
     if found or folder.exists():
         await reload_catalog(context.bot_data)
-        print(f"После обновления групп: {len(context.bot_data['parsed']['groups'])}. Ошибок: {errors}", flush=True)
+        print(
+            f"После обновления групп: {len(context.bot_data['parsed']['groups'])}. Ошибок: {errors}",
+            flush=True,
+        )
 
 
 async def reload_catalog(info):
     async with catalog_lock:
-        updated = await asyncio.to_thread(load_schedule_version, EXCEL_FILE, Path(USERS_FILE).with_name("schedule_history.json"))
+        updated = await asyncio.to_thread(load_schedule_version, EXCEL_FILE, DATA / "schedule_history.json")
         info.update(updated)
 
 
 catalog_lock = asyncio.Lock()
 
 
-
 def parse_sheet(sheet):
-    day_col = next((c for c in (4, 0, 6) if any(cell_text(sheet, r, c).upper() in DAYS_RU
-                    for r in range(min(25, sheet.nrows)))), None)
+    day_col = next(
+        (
+            c
+            for c in (4, 0, 6)
+            if any(cell_text(sheet, r, c).upper() in DAYS_RU for r in range(min(25, sheet.nrows)))
+        ),
+        None,
+    )
     if day_col is None:
         return
     pair_col = 7 if day_col == 6 else 5
     starts = [r for r in range(sheet.nrows) if cell_text(sheet, r, day_col).upper() in DAYS_RU]
     if not starts:
         return
-    title = " ".join(cell_text(sheet, r, c) for r in range(min(starts[0], 10))
-                     for c in range(sheet.ncols))
+    title = " ".join(cell_text(sheet, r, c) for r in range(min(starts[0], 10)) for c in range(sheet.ncols))
     years = re.search(r"(20\d\d)\s*[-–—/]\s*(?:20)?\d\d", title)
     if not years:
         return
     year = int(years[1])
     merges = {(r, c): end for r, _, c, end in sheet.merged_cells}
     month_start = {0: 1, 4: 0, 6: 2}[day_col]
-    header = next((r for r in range(starts[0]-1, -1, -1)
-                   if "сент" in cell_text(sheet, r, month_start).lower()), starts[0]-1)
+    header = next(
+        (r for r in range(starts[0] - 1, -1, -1) if "сент" in cell_text(sheet, r, month_start).lower()),
+        starts[0] - 1,
+    )
     groups = {}
-    for c in range(pair_col+1, sheet.ncols):
+    for c in range(pair_col + 1, sheet.ncols):
         name = cell_text(sheet, header, c)
         if re.search(r"[А-Яа-яA-Za-z]", name) and re.search(r"\d", name) and len(name.encode()) < 50:
-            groups[name] = (c, merges.get((header, c), min(c+4, sheet.ncols)))
+            groups[name] = (c, merges.get((header, c), min(c + 4, sheet.ncols)))
     data = {g: {} for g in groups}
     subjects = {g: [] for g in groups}
     calendar = {}
@@ -549,13 +577,16 @@ def parse_sheet(sheet):
         for group, (left, right) in groups.items():
             lessons = []
             for i, row in enumerate(slots):
-                for col in range(pair_col+1, right):
+                for col in range(pair_col + 1, right):
                     end = merges.get((row, col), col + 1)
                     title = cell_text(sheet, row, col)
                     if end <= left or not subject_title(title):
                         continue
-                    lessons.extend(read_lesson(sheet, row, col, end, slots, i, left, right,
-                                               col < left or end > right, pair_col))
+                    lessons.extend(
+                        read_lesson(
+                            sheet, row, col, end, slots, i, left, right, col < left or end > right, pair_col
+                        )
+                    )
                     if title not in subjects[group]:
                         subjects[group].append(title)
             data[group].setdefault(week, {})[day] = lessons
@@ -569,8 +600,13 @@ def parse_sheet(sheet):
             index[subject_key(group, title)] = title
         subjects[group] = list(dict.fromkeys(index.values()))
         subject_index[group] = index
-    return dict(groups=list(groups), calendar_weeks=calendar, data=data,
-                group_subjects=subjects, subject_index=subject_index)
+    return dict(
+        groups=list(groups),
+        calendar_weeks=calendar,
+        data=data,
+        group_subjects=subjects,
+        subject_index=subject_index,
+    )
 
 
 def resolve_week_key(parsed: dict, target_dt: datetime, group=None) -> str:
@@ -581,15 +617,21 @@ def resolve_week_key(parsed: dict, target_dt: datetime, group=None) -> str:
 def get_active_lessons_for_date(parsed: dict, group: str, target_dt: datetime, subgroup=None) -> list[dict]:
     week = resolve_week_key(parsed, target_dt, group)
     lessons = parsed["data"].get(group, {}).get(week, {}).get(DAYS_RU[target_dt.weekday()], [])
-    return sorted((item for item in lessons if (not subgroup or item["subgroup"] in (None, subgroup))
-                   and (not item["dates"] or (target_dt.day, target_dt.month) in item["dates"])),
-                  key=lambda item: item["first"])
+    return sorted(
+        (
+            item
+            for item in lessons
+            if (not subgroup or item["subgroup"] in (None, subgroup))
+            and (not item["dates"] or (target_dt.day, target_dt.month) in item["dates"])
+        ),
+        key=lambda item: item["first"],
+    )
 
 
 def format_pair_block(item):
     first, last = item["first"], item["last"]
-    start = PAIR_TIMES[f"{first}-{first+1}"].split("-")[0].replace(".", ":")
-    end = PAIR_TIMES[f"{last-1}-{last}"].split("-")[1].replace(".", ":")
+    start = PAIR_TIMES[f"{first}-{first + 1}"].split("-")[0].replace(".", ":")
+    end = PAIR_TIMES[f"{last - 1}-{last}"].split("-")[1].replace(".", ":")
     rooms, teachers = [], []
     for value in item["meta"]:
         if "зал" in value.casefold():
@@ -602,9 +644,12 @@ def format_pair_block(item):
     details = [item["kind"], *teachers]
     if item["subgroup"]:
         details.append(f"подгруппа {item['subgroup']}")
-    return (f"<b>{html.escape(item['subject'])}</b>\n{start}–{end}"
-            + (f" · <b>{place}</b>" if place else "")
-            + "\n" + html.escape(" · ".join(details)))
+    return (
+        f"<b>{html.escape(item['subject'])}</b>\n{start}–{end}"
+        + (f" · <b>{place}</b>" if place else "")
+        + "\n"
+        + html.escape(" · ".join(details))
+    )
 
 
 def format_day_section_header(day_title, subtitle=None):
@@ -617,9 +662,7 @@ def format_day_text(parsed: dict, group: str, target_dt: datetime, label: str, s
     pretty_date = format_ru_date_with_weekday(target_dt)
 
     lessons = get_active_lessons_for_date(parsed, group, target_dt, subgroup)
-    header = format_day_section_header(
-        pretty_date, "  ·  ".join(filter(None, (label, group, week_key)))
-    )
+    header = format_day_section_header(pretty_date, "  ·  ".join(filter(None, (label, group, week_key))))
     if not week_key:
         return f"{header}\n\n<i>На эту дату в файле нет расписания.</i>"
     if not lessons:
@@ -652,24 +695,31 @@ def format_week_text(parsed: dict, group: str, target_dt: datetime, subgroup=Non
 
 
 EXAM_SITE = "https://www.vstu.ru/student/raspisaniya/exam/"
-EXAM_CACHE = Path(__file__).with_name("exams.json")
+EXAM_CACHE = DATA / "exams.json"
 EXAM_CODE = re.compile(r"[А-Яа-яЁёA-Za-z]{1,12}\s*[-–]\s*\d+(?:[./]\d+)?\s*[А-Яа-яЁёA-Za-z]*")
 
 
 def exam_clock(value):
     if re.fullmatch(r"0\.\d{5,}", value):
-        minutes = round(float(value)*1440)
-        return f"{minutes//60:02}:{minutes%60:02}"
+        minutes = round(float(value) * 1440)
+        return f"{minutes // 60:02}:{minutes % 60:02}"
     match = re.search(r"\b(\d{1,2})[:.](\d{2})\b", value)
     return f"{int(match[1]):02}:{match[2]}" if match else ""
 
 
 def parse_exams(raw):
+    invalid = []
     groups = {}
     for sheet in collect_sheets(raw):
         rows = [[cell_text(sheet, r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
-        header = next((r for r,row in enumerate(rows[:20]) if any(
-            EXAM_CODE.fullmatch(x.replace(" /", "/")) for x in row)), None)
+        header = next(
+            (
+                r
+                for r, row in enumerate(rows[:20])
+                if any(EXAM_CODE.fullmatch(x.replace(" /", "/")) for x in row)
+            ),
+            None,
+        )
         if header is None:
             continue
         columns = {}
@@ -688,8 +738,12 @@ def parse_exams(raw):
 
         def add(col, day, month, clock, title, teacher, room):
             # Winter session crosses New Year. Only load the matching semester.
-            date = datetime(2026 if month >= 9 else 2027, month, day)
             if not title or month not in (11, 12, 1, 2):
+                return
+            try:
+                date = datetime(2026 if month >= 9 else 2027, month, day)
+            except ValueError:
+                invalid.append((day, month))
                 return
             item = [date.date().isoformat(), clock, title, teacher, room]
             for name in columns[col]:
@@ -698,138 +752,202 @@ def parse_exams(raw):
 
         if rows[header][0].lower() == "группы":
             # In FPIK sheets the day label is centred inside a bordered block.
-            start = header+1
-            for end in range(start,len(rows)):
-                border = sheet.book.xf_list[sheet.cell_xf_index(end,0)].border
-                if not border.bottom_line_style and end+1 < len(rows):
+            start = header + 1
+            for end in range(start, len(rows)):
+                border = sheet.book.xf_list[sheet.cell_xf_index(end, 0)].border
+                if not border.bottom_line_style and end + 1 < len(rows):
                     continue
-                block = range(start,end+1)
-                start = end+1
-                dates = [m for r in block if (m := re.match(r"(\d+) (дек|янв|фев)",rows[r][0],re.I))]
-                if len(dates)!=1:
+                block = range(start, end + 1)
+                start = end + 1
+                dates = [m for r in block if (m := re.match(r"(\d+) (дек|янв|фев)", rows[r][0], re.I))]
+                if len(dates) != 1:
                     continue
-                month = {"дек":12,"янв":1,"фев":2}[dates[0][2].lower()]
+                month = {"дек": 12, "янв": 1, "фев": 2}[dates[0][2].lower()]
                 for r in block:
-                    for c,x in enumerate(rows[r]):
-                        m = re.match(r"(\d+:\d+)\s*экз(?:амен)?\.?\s*(.*)",x,re.I)
-                        if not m or r+1>=len(rows):
+                    for c, x in enumerate(rows[r]):
+                        m = re.match(r"(\d+:\d+)\s*экз(?:амен)?\.?\s*(.*)", x, re.I)
+                        if not m or r + 1 >= len(rows):
                             continue
-                        owner = next((k for k in columns if rows[header][k]==rows[header][c]),None)
-                        title = next((rows[j][c] for j in (r-1,r-2) if rows[j][c] and not rows[j][c][0].isdigit()),"")
+                        owner = next((k for k in columns if rows[header][k] == rows[header][c]), None)
+                        title = next(
+                            (
+                                rows[j][c]
+                                for j in (r - 1, r - 2)
+                                if rows[j][c] and not rows[j][c][0].isdigit()
+                            ),
+                            "",
+                        )
                         if owner is not None:
-                            add(owner,int(dates[0][1]),month,m[1],title,rows[r+1][c],m[2])
-        elif rows[header+1][1]=="1-2":
-            for r in range(header+1,len(rows)-1):
+                            add(owner, int(dates[0][1]), month, m[1], title, rows[r + 1][c], m[2])
+        elif rows[header + 1][1] == "1-2":
+            for r in range(header + 1, len(rows) - 1):
                 for c in columns:
                     if "(экз" not in rows[r][c].lower():
                         continue
-                    day = int(rows[header+3+16*((r-header-1)//16)][0])
+                    pos = header + 3 + 16 * ((r - header - 1) // 16)
+                    label = rows[pos][0] if pos < len(rows) else ""
+                    if not label.isdecimal():
+                        invalid.append((label[:12], 12))
+                        continue
+                    day = int(label)
                     title = rows[r][c].split("(экз")[0].strip()
                     clock = "Часы " + rows[r][1]
-                    if r+2<len(rows) and rows[r+2][c]==rows[r][c]:
-                        clock = clock.split("-")[0]+"–"+rows[r+2][1].split("-")[-1]
-                    elif rows[r-2][c]==rows[r][c]:
+                    if r + 2 < len(rows) and rows[r + 2][c] == rows[r][c]:
+                        clock = clock.split("-")[0] + "–" + rows[r + 2][1].split("-")[-1]
+                    elif rows[r - 2][c] == rows[r][c]:
                         continue
-                    add(c,day,12,clock,title,rows[r+1][c],rows[r+1][c+1])
+                    add(c, day, 12, clock, title, rows[r + 1][c], rows[r + 1][c + 1])
         else:
-            default = next((exam_clock(x) for row in rows for x in row
-                            if re.match(r"начало экзаменов в \d",x,re.I)), "")
-            for r in range(header+3,len(rows)-2,5):
+            default = next(
+                (exam_clock(x) for row in rows for x in row if re.match(r"начало экзаменов в \d", x, re.I)),
+                "",
+            )
+            for r in range(header + 3, len(rows) - 2, 5):
                 for c in columns:
-                    m = re.fullmatch(r"(\d{1,2})(?:\.(\d{2}))?",rows[r][c])
+                    m = re.fullmatch(r"(\d{1,2})(?:\.(\d{2}))?", rows[r][c])
                     if m:
-                        add(c,int(m[1]),int(m[2] or 1),exam_clock(rows[r+1][c]) or default,
-                            rows[r-2][c],rows[r-1][c],rows[r+2][c])
+                        add(
+                            c,
+                            int(m[1]),
+                            int(m[2] or 1),
+                            exam_clock(rows[r + 1][c]) or default,
+                            rows[r - 2][c],
+                            rows[r - 1][c],
+                            rows[r + 2][c],
+                        )
+    if invalid:
+        raise ValueError(f"Некорректная дата экзамена: {invalid[0]}")
     return groups
 
 
 def read_exams():
     try:
-        return json.loads(EXAM_CACHE.read_text(encoding="utf-8"))
-    except (OSError,ValueError):
+        source = EXAM_CACHE if EXAM_CACHE.exists() else Path(__file__).with_name("exams.json")
+        return json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return {}
 
 
 def sync_exams(old):
     from urllib.parse import unquote
+
     result = dict(old)
-    with httpx.Client(timeout=10,follow_redirects=True) as client:
-        for dep in ("all","mag","fpik","asp","vkf","mmf"):
+    seed = Path(__file__).with_name("exam_hashes.json")
+    hashes = json.loads(seed.read_text(encoding="utf8")) if seed.exists() else {}
+    hashes_path = DATA / "exam_hashes.json"
+    if EXAM_CACHE.exists():
+        hashes = json.loads(hashes_path.read_text(encoding="utf8")) if hashes_path.exists() else {}
+    errors = 0
+    checked = set()
+    attempted = set()
+    with httpx.Client(timeout=10, follow_redirects=True, transport=httpx.HTTPTransport(retries=1)) as client:
+        for dep in ("all", "mag", "fpik", "asp", "vkf", "mmf"):
             try:
-                page = client.get(EXAM_SITE+"index.php?dep="+dep)
+                page = client.get(EXAM_SITE + "index.php?dep=" + dep)
                 page.raise_for_status()
-                if not re.search(r"1й семестр 2026-2027",page.text):
+                if not re.search(r"1й семестр 2026-2027", page.text):
                     continue
                 links = WorkbookLinks()
                 links.feed(page.text)
             except httpx.HTTPError:
+                errors += 1
                 continue
             for link in set(links.links):
                 url = unquote(link)
-                if "/upload/raspisanie/e/" not in url:
+                if url in attempted or "/upload/raspisanie/e/" not in url:
                     continue
+                attempted.add(url)
                 try:
                     response = client.get(url)
                     response.raise_for_status()
+                    if not response.content.startswith((b"PK", b"\xd0\xcf")):
+                        raise ValueError("Вместо таблицы получен другой формат")
+                    digest = hashlib.sha256(response.content).hexdigest()
+                    if url in old and hashes.get(url) == digest:
+                        checked.add(url)
+                        continue
                     groups = parse_exams(response.content)
-                    if groups and (any(groups.values()) or not any(old.get(url,{}).values())):
+                    if not groups:
+                        raise ValueError("В таблице не распознаны группы")
+                    checked.add(url)
+                    if groups and (any(groups.values()) or not any(old.get(url, {}).values())):
                         result[url] = groups
+                        hashes[url] = digest
+                    else:
+                        raise ValueError("Исчезли все экзамены из ранее заполненного файла")
                 except Exception as exc:
-                    print("Ошибка обновления экзаменов",type(exc).__name__,flush=True)
+                    errors += 1
+                    print(
+                        f"Экзамены · {url.split('/')[-1]} · {type(exc).__name__} · {str(exc)[:120]}",
+                        flush=True,
+                    )
     if result != old:
         tmp = EXAM_CACHE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
-        os.replace(tmp,EXAM_CACHE)
-    return result
+        tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, EXAM_CACHE)
+        tmp = hashes_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(hashes, ensure_ascii=False), encoding="utf8")
+        os.replace(tmp, hashes_path)
+    return result, len(checked), errors
 
 
 async def refresh_exams(context):
-    context.bot_data["exams"] = await asyncio.to_thread(sync_exams,context.bot_data.get("exams",{}))
+    files, checked, errors = await asyncio.to_thread(sync_exams, context.bot_data.get("exams", {}))
+    context.bot_data.update(exams=files, exam_sync=f"Экзамены · проверено {checked}, ошибок {errors}")
+    if not checked or errors:
+        await alert(context, context.bot_data["exam_sync"])
 
 
 def exam_screen(files, group, data):
     from urllib.parse import quote
-    names = sorted({n for groups in files.values() for n in groups},key=search_key)
+
+    names = sorted({n for groups in files.values() for n in groups}, key=search_key)
     if data.startswith("exlist:"):
         page = int(data.split(":")[1])
-        chunk = names[page*18:page*18+18]
-        buttons = [(n,"exam:"+n) for n in chunk]
-        rows = [buttons[i:i+3] for i in range(0,len(buttons),3)]
+        chunk = names[page * 18 : page * 18 + 18]
+        buttons = [(n, "exam:" + n) for n in chunk]
+        rows = [buttons[i : i + 3] for i in range(0, len(buttons), 3)]
         nav = []
         if page:
-            nav.append(("‹","exlist:"+str(page-1)))
-        if (page+1)*18<len(names):
-            nav.append(("›","exlist:"+str(page+1)))
+            nav.append(("‹", "exlist:" + str(page - 1)))
+        if (page + 1) * 18 < len(names):
+            nav.append(("›", "exlist:" + str(page + 1)))
         if nav:
             rows.append(nav)
-        return f"<b>Экзамены · все группы</b>\nСтраница {page+1} из {(len(names)+17)//18}",keyboard(*rows,[("Моя группа","view:exams")])
+        return f"<b>Экзамены · все группы</b>\nСтраница {page + 1} из {(len(names) + 17) // 18}", keyboard(
+            *rows, [("Моя группа", "view:exams")]
+        )
     if data.startswith("exam:"):
-        group = data.split(":",1)[1]
-    lines = [f"<b>Экзамены · {html.escape(group)}</b>","Зимняя сессия 2026/27"]
+        group = data.split(":", 1)[1]
+    lines = [f"<b>Экзамены · {html.escape(group)}</b>", "Зимняя сессия 2026/27"]
     events, links = set(), []
     keys = {search_key(n.split("(")[0]) for n in group.split(",")}
-    for url,groups in files.items():
-        for name,items in groups.items():
+    for url, groups in files.items():
+        for name, items in groups.items():
             if search_key(name) in keys:
                 events.update(tuple(x) for x in items)
-                if not any(quote(url,safe=":/") in link for link in links):
-                    links.append(f'<a href="{quote(url,safe=":/")}">Таблица ВолгГТУ · {html.escape(name)}</a>')
-    for date,clock,title,teacher,room in sorted(events):
+                if not any(quote(url, safe=":/") in link for link in links):
+                    links.append(
+                        f'<a href="{quote(url, safe=":/")}">Таблица ВолгГТУ · {html.escape(name)}</a>'
+                    )
+    for date, clock, title, teacher, room in sorted(events):
         stamp = datetime.fromisoformat(date).strftime("%d.%m.%Y")
-        lines.extend(["",f"<b>{stamp} · {html.escape(clock or 'время уточняется')}</b>",html.escape(title)])
+        lines.extend(["", f"<b>{stamp} · {html.escape(clock or 'время уточняется')}</b>", html.escape(title)])
         if teacher:
             lines.append(html.escape(teacher))
         if room:
-            lines.append("Ауд. "+html.escape(room))
+            lines.append("Ауд. " + html.escape(room))
     if any("втз463с" == k for k in keys):
         lines.append("\nПо микропроцессорам в файле указана дата вне текущей сессии. Уточни её на кафедре.")
     if not events:
-        lines.append("\nДля этой группы экзамены в загруженных таблицах не найдены. Проверь расписание на сайте.")
-    lines.extend(["",*links,f'<a href="{EXAM_SITE}">Все расписания ВолгГТУ</a>'])
-    rows = [[("Все группы","exlist:0")]] if names else []
+        lines.append(
+            "\nДля этой группы экзамены в загруженных таблицах не найдены. Проверь расписание на сайте."
+        )
+    lines.extend(["", *links, f'<a href="{EXAM_SITE}">Все расписания ВолгГТУ</a>'])
+    rows = [[("Все группы", "exlist:0")]] if names else []
     if data.startswith("exam:"):
-        rows.append([("Моя группа","view:exams")])
-    return "\n".join(lines),keyboard(*rows,[("Назад","schedule")])
+        rows.append([("Моя группа", "view:exams")])
+    return "\n".join(lines), keyboard(*rows, [("Назад", "schedule")])
 
 
 def format_semwork_list_text(parsed: dict, group: str, rec: dict) -> str:
@@ -880,19 +998,22 @@ def format_time_prompt_text(cur_t: str | None) -> str:
     return (
         "<b>Расписание дня · Волгоград</b>\n"
         f"Сейчас: <b>{html.escape(t_label)}</b>\n"
-
         "Напиши время в формате <b>ЧЧ:ММ</b> (например, <b>07:20</b>):"
     )
 
 
 def group_picker(names, page=0, prefix="pick"):
     names = list(names)
-    page = max(0, min(page, (len(names)-1)//12))
-    choices = [(name, f"{prefix}:{subject_key('group', name)}") for name in names[page*12:page*12+12]]
-    rows = [choices[i:i+2] for i in range(0, len(choices), 2)]
+    page = max(0, min(page, (len(names) - 1) // 12))
+    choices = [(name, f"{prefix}:{subject_key('group', name)}") for name in names[page * 12 : page * 12 + 12]]
+    rows = [choices[i : i + 2] for i in range(0, len(choices), 2)]
     rows.extend(page_navigation("directory", page, len(names), 12))
-    rows.append([("Найти группу", "lookup:group" if prefix == "pick" else "lookup:gap"),
-                 ("Преподаватели", "lookup:teacher")])
+    rows.append(
+        [
+            ("Найти группу", "lookup:group" if prefix == "pick" else "lookup:gap"),
+            ("Преподаватели", "lookup:teacher"),
+        ]
+    )
     rows.append([("В меню", "back_menu")])
     rows.append([("Оригиналы расписаний", "sources")])
     return keyboard(*rows)
@@ -910,15 +1031,22 @@ def directory_results(parsed, rec, page=0):
     mode, term = rec.get("directory", ["group", ""])
     needle = search_key(term)
     source = parsed["teachers"] if mode == "teacher" else parsed["groups"]
-    names = sorted((name for name in source if needle in search_key(name)),
-                   key=lambda n: (not search_key(n).startswith(needle), n))
+    names = sorted(
+        (name for name in source if needle in search_key(name)),
+        key=lambda n: (not search_key(n).startswith(needle), n),
+    )
     if mode == "gap":
         names = [name for name in names if name != rec.get("group")]
     if not names:
-        return "Совпадений нет. Попробуй другую часть названия или фамилии.", keyboard([("Оригиналы расписаний", "sources")], [("В меню", "back_menu")])
+        return "Совпадений нет. Попробуй другую часть названия или фамилии.", keyboard(
+            [("Оригиналы расписаний", "sources")], [("В меню", "back_menu")]
+        )
     if mode != "teacher":
         return "Выбери группу.", group_picker(names, page, "gap" if mode == "gap" else "pick")
-    rows = [[(name, "teacher:" + subject_key("teacher", name) + ":0")] for name in names[page*10:page*10+10]]
+    rows = [
+        [(name, "teacher:" + subject_key("teacher", name) + ":0")]
+        for name in names[page * 10 : page * 10 + 10]
+    ]
     rows.extend(page_navigation("directory", page, len(names), 10))
     rows.append([("Новый поиск", "lookup:teacher"), ("В меню", "back_menu")])
     return "Выбери преподавателя.", keyboard(*rows)
@@ -926,7 +1054,7 @@ def directory_results(parsed, rec, page=0):
 
 def teacher_week(parsed, name, now, offset):
     monday = now - timedelta(days=now.weekday()) + timedelta(weeks=offset)
-    lines = [f"<b>{html.escape(name)}</b> · {monday:%d.%m}–{monday+timedelta(days=6):%d.%m.%Y}"]
+    lines = [f"<b>{html.escape(name)}</b> · {monday:%d.%m}–{monday + timedelta(days=6):%d.%m.%Y}"]
     for i in range(7):
         day = monday + timedelta(days=i)
         cards = {}
@@ -942,8 +1070,9 @@ def teacher_week(parsed, name, now, offset):
         lines.append("В загруженных таблицах занятий на этой неделе нет.")
     prefix = "teacher:" + subject_key("teacher", name)
     return "\n\n".join(lines), keyboard(
-        [("← Неделя", f"{prefix}:{offset-1}"), ("Неделя →", f"{prefix}:{offset+1}")],
-        [("Другой преподаватель", "lookup:teacher"), ("В меню", "back_menu")])
+        [("← Неделя", f"{prefix}:{offset - 1}"), ("Неделя →", f"{prefix}:{offset + 1}")],
+        [("Другой преподаватель", "lookup:teacher"), ("В меню", "back_menu")],
+    )
 
 
 def shared_breaks(parsed, rec, other, now):
@@ -953,12 +1082,16 @@ def shared_breaks(parsed, rec, other, now):
         day = now + timedelta(days=i)
         spans = []
         for name, sg in [(group, rec.get("subgroup")), (other, None)]:
-            spans.append(sorted(lesson_bounds(day, item) for item in get_active_lessons_for_date(parsed, name, day, sg)))
+            spans.append(
+                sorted(
+                    lesson_bounds(day, item) for item in get_active_lessons_for_date(parsed, name, day, sg)
+                )
+            )
         if not all(spans):
             continue
         cursor = max(now, spans[0][0][0], spans[1][0][0])
         limit = min(max(end for _, end in times) for times in spans)
-        for start, end in sorted(spans[0]+spans[1]):
+        for start, end in sorted(spans[0] + spans[1]):
             stop = min(start, limit)
             if stop - cursor >= timedelta(minutes=30):
                 lines.append(f"{day:%d.%m} · {cursor:%H:%M}–{stop:%H:%M}")
@@ -968,7 +1101,6 @@ def shared_breaks(parsed, rec, other, now):
     if len(lines) == 1:
         lines.append("На ближайшие 14 дней общих окон от 30 минут между парами не найдено.")
     return "\n".join(lines)
-
 
 
 def time_keyboard() -> InlineKeyboardMarkup:
@@ -983,9 +1115,7 @@ def time_keyboard() -> InlineKeyboardMarkup:
 
 
 def back_only_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [[InlineKeyboardButton(text="Назад в меню", callback_data="back_menu")]]
-    )
+    return InlineKeyboardMarkup([[InlineKeyboardButton(text="Назад в меню", callback_data="back_menu")]])
 
 
 def support_keyboard() -> InlineKeyboardMarkup:
@@ -1008,9 +1138,7 @@ def semwork_subjects_keyboard(parsed: dict, group: str) -> InlineKeyboardMarkup:
     for subj_name in subjects:
         h_key = subject_key(group, subj_name)
         short_label = subj_name if len(subj_name) <= 34 else subj_name[:31] + "..."
-        rows.append(
-            [InlineKeyboardButton(text=short_label, callback_data=f"sem_subj:{h_key}")]
-        )
+        rows.append([InlineKeyboardButton(text=short_label, callback_data=f"sem_subj:{h_key}")])
     rows.append([InlineKeyboardButton(text="Назад", callback_data="works")])
     return InlineKeyboardMarkup(rows)
 
@@ -1019,9 +1147,7 @@ def semwork_subject_keyboard(h_key: str, has_notes: bool) -> InlineKeyboardMarku
     rows: list[list[InlineKeyboardButton]] = []
     rows.append([InlineKeyboardButton("Добавить с дедлайном", callback_data=f"dated_note:{h_key}")])
     if has_notes:
-        rows.append(
-            [InlineKeyboardButton(text="Очистить заметки", callback_data=f"sem_clear:{h_key}")]
-        )
+        rows.append([InlineKeyboardButton(text="Очистить заметки", callback_data=f"sem_clear:{h_key}")])
     rows.append(
         [
             InlineKeyboardButton(text="К предметам", callback_data="menu_semwork"),
@@ -1032,10 +1158,9 @@ def semwork_subject_keyboard(h_key: str, has_notes: bool) -> InlineKeyboardMarku
 
 
 def keyboard(*rows):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton(label, callback_data=action) for label, action in row]
-        for row in rows
-    ])
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton(label, callback_data=action) for label, action in row] for row in rows]
+    )
 
 
 def main_menu_keyboard():
@@ -1077,8 +1202,13 @@ def home_screen(parsed, rec, now):
         label = f"Окно до {start:%H:%M}" if gap else f"Следующая пара · через {minutes} мин"
         parts = [label] + [format_pair_block(item) for when, item in upcoming if when == start]
     else:
-        parts = ["На сегодня всё." if lessons else "Сегодня занятий нет." if resolve_week_key(parsed, now, group)
-                 else "На сегодня в файле нет расписания."]
+        parts = [
+            "На сегодня всё."
+            if lessons
+            else "Сегодня занятий нет."
+            if resolve_week_key(parsed, now, group)
+            else "На сегодня в файле нет расписания."
+        ]
         for y, m, d in sorted(parsed["calendar_weeks"]):
             day = datetime(y, m, d, tzinfo=TZ)
             if day.date() <= now.date():
@@ -1086,7 +1216,9 @@ def home_screen(parsed, rec, now):
             future = get_active_lessons_for_date(parsed, group, day, subgroup)
             if future:
                 parts.append(f"Следующая пара · {day:%d.%m}")
-                parts.extend(format_pair_block(item) for item in future if item["first"] == future[0]["first"])
+                parts.extend(
+                    format_pair_block(item) for item in future if item["first"] == future[0]["first"]
+                )
                 break
     return header + "\n\n" + "\n".join(parts), main_menu_keyboard()
 
@@ -1101,13 +1233,16 @@ def section_screen(section, parsed, rec, now):
             [("До конца дня", "remaining"), ("Следующая пара", "view:next")],
             [("Поиск по предмету", "search"), ("Изменения", "changes:0")],
             [("Преподаватели", "lookup:teacher"), ("Общее окно", "lookup:gap")],
-            [("Экзамены", "view:exams"), ("Оригиналы", "sources")], [("Назад", "back_menu")])
+            [("Экзамены", "view:exams"), ("Оригиналы", "sources")],
+            [("Назад", "back_menu")],
+        )
     if section == "settings":
         subgroup = rec.get("subgroup") or "обе"
         return "<b>Настройки</b>", keyboard(
             [(f"Группа · {group}", "change_group"), (f"Подгруппа · {subgroup}", "subgroups")],
             [("Уведомления", "alerts"), ("Связь с админом", "menu_support")],
-            [("Назад", "back_menu")])
+            [("Назад", "back_menu")],
+        )
     tasks = open_tasks(rec)
     lines = ["<b>Мои работы</b> · " + html.escape(group)]
     rows = []
@@ -1119,9 +1254,10 @@ def section_screen(section, parsed, rec, now):
         rows.append([("✓ Сдано", "finish:" + ident)])
     else:
         lines.append("Открытых дедлайнов нет.")
-    rows.extend([[("Все дедлайны", "tasks:0"), ("Заметки по предметам", "menu_semwork")], [("Назад", "back_menu")]])
+    rows.extend(
+        [[("Все дедлайны", "tasks:0"), ("Заметки по предметам", "menu_semwork")], [("Назад", "back_menu")]]
+    )
     return "\n".join(lines), keyboard(*rows)
-
 
 
 def alert_settings(rec):
@@ -1129,13 +1265,25 @@ def alert_settings(rec):
     lead = rec.get("lead_minutes", 0)
     before = f"за {lead} мин" if lead else "выкл."
     deadlines = rec.get("deadline_time") or "выкл."
-    return ("<b>Уведомления</b>\nВремя по Волгограду. Выбери, что настроить.",
-            keyboard([(f"Расписание дня · {daily}", "menu_time")],
-                     [(f"Перед парой · {before}", "lead_menu")],
-                     [(f"За день до дедлайна · {deadlines}", "deadline_menu")],
-                     [(("Изменения расписания · вкл." if rec.get("change_alerts") else "Изменения расписания · выкл."),
-                       "updates:off" if rec.get("change_alerts") else "updates:on")],
-                     [("Назад", "settings")]))
+    return (
+        "<b>Уведомления</b>\nВремя по Волгограду. Выбери, что настроить.",
+        keyboard(
+            [(f"Расписание дня · {daily}", "menu_time")],
+            [(f"Перед парой · {before}", "lead_menu")],
+            [(f"За день до дедлайна · {deadlines}", "deadline_menu")],
+            [
+                (
+                    (
+                        "Изменения расписания · вкл."
+                        if rec.get("change_alerts")
+                        else "Изменения расписания · выкл."
+                    ),
+                    "updates:off" if rec.get("change_alerts") else "updates:on",
+                )
+            ],
+            [("Назад", "settings")],
+        ),
+    )
 
 
 def remaining_today(parsed, group, now, subgroup):
@@ -1158,7 +1306,11 @@ def remaining_today(parsed, group, now, subgroup):
         latest_hour = max(latest_hour, item["last"])
     if not rows:
         return "На сегодня пар больше нет."
-    return f"<b>До конца дня · {now:%d.%m}</b>\n\n" + "\n\n".join(rows) + f"\n\nКонец занятий в <b>{latest_end:%H:%M}</b>."
+    return (
+        f"<b>До конца дня · {now:%d.%m}</b>\n\n"
+        + "\n\n".join(rows)
+        + f"\n\nКонец занятий в <b>{latest_end:%H:%M}</b>."
+    )
 
 
 def subject_search(parsed, group, subgroup, query, now):
@@ -1172,7 +1324,9 @@ def subject_search(parsed, group, subgroup, query, now):
             title = item["subject"]
             normalized = (title + " " + SUBJECT_ALIASES.get(title, title)).casefold().replace("ё", "е")
             if all(w in normalized for w in words) and lesson_bounds(day, item)[1] > now:
-                matches.append(f"<b>{day:%d.%m} · {DAYS_RU[day.weekday()].lower()}</b>\n" + format_pair_block(item))
+                matches.append(
+                    f"<b>{day:%d.%m} · {DAYS_RU[day.weekday()].lower()}</b>\n" + format_pair_block(item)
+                )
                 if len(matches) == 10:
                     break
         if len(matches) == 10:
@@ -1183,9 +1337,12 @@ def subject_search(parsed, group, subgroup, query, now):
 
 
 def open_tasks(rec):
-    return sorted((n["due"], subject, n["id"], n["text"])
-                   for subject, notes in rec.get("sem_notes", {}).get(rec["group"], {}).items()
-                   for n in notes if isinstance(n, dict) and n.get("due") and not n.get("done"))
+    return sorted(
+        (n["due"], subject, n["id"], n["text"])
+        for subject, notes in rec.get("sem_notes", {}).get(rec["group"], {}).items()
+        for n in notes
+        if isinstance(n, dict) and n.get("due") and not n.get("done")
+    )
 
 
 def personal_deadlines(rec, page):
@@ -1194,7 +1351,9 @@ def personal_deadlines(rec, page):
     page = max(0, min(page, (len(tasks) - 1) // size))
     lines = ["<b>Мои дедлайны</b> · " + html.escape(rec["group"])]
     rows = []
-    for index, (due, subject, ident, body) in enumerate(tasks[page*size:(page+1)*size], page*size+1):
+    for index, (due, subject, ident, body) in enumerate(
+        tasks[page * size : (page + 1) * size], page * size + 1
+    ):
         day = datetime.fromisoformat(due)
         lines.append(f"<b>{index}. {day:%d.%m.%Y} · {html.escape(subject)}</b>\n{html.escape(body[:400])}")
         rows.append([(f"✓ Сдано · {index}", f"done:{ident}:{page}")])
@@ -1208,9 +1367,9 @@ def personal_deadlines(rec, page):
 def page_navigation(prefix, page, total, size):
     buttons = []
     if page:
-        buttons.append(("← Назад", f"{prefix}:{page-1}"))
-    if (page+1)*size < total:
-        buttons.append(("Дальше →", f"{prefix}:{page+1}"))
+        buttons.append(("← Назад", f"{prefix}:{page - 1}"))
+    if (page + 1) * size < total:
+        buttons.append(("Дальше →", f"{prefix}:{page + 1}"))
     return [buttons] if buttons else []
 
 
@@ -1222,7 +1381,9 @@ def schedule_snapshot(parsed):
             day = datetime(y, m, d, tzinfo=TZ)
             for item in get_active_lessons_for_date(parsed, group, day):
                 key = f"{day:%Y-%m-%d}/{item['first']:02d}-{item['last']:02d}"
-                slots.setdefault(key, []).append([item["subgroup"], item["subject"], item["kind"], item["meta"]])
+                slots.setdefault(key, []).append(
+                    [item["subgroup"], item["subject"], item["kind"], item["meta"]]
+                )
         result[group] = slots
     return result
 
@@ -1255,8 +1416,12 @@ def load_schedule_version(filepath, snapshot_path):
     if not parsed["groups"] or not parsed["calendar_weeks"] or not any(parsed["group_subjects"].values()):
         raise ValueError("В Excel нет групп, дат или занятий")
     parsed["revision"] = load_revision(parsed, digest, snapshot_path)
-    return dict(parsed=parsed, excel_signature=(stat.st_mtime_ns, stat.st_size),
-                loaded=datetime.now(TZ), excel_modified=datetime.fromtimestamp(stat.st_mtime, TZ))
+    return dict(
+        parsed=parsed,
+        excel_signature=(stat.st_mtime_ns, stat.st_size),
+        loaded=datetime.now(TZ),
+        excel_modified=datetime.fromtimestamp(stat.st_mtime, TZ),
+    )
 
 
 def visible_changes(revision, group, subgroup, now):
@@ -1264,9 +1429,14 @@ def visible_changes(revision, group, subgroup, now):
         day, hours = key.split("/")
         if day < now.date().isoformat():
             continue
+
         def visible(rows):
-            return sorted(" · ".join([subject, kind, *meta] + ([f"подгр. {sg}"] if sg else []))
-                          for sg, subject, kind, meta in rows if not subgroup or sg in (None, subgroup))
+            return sorted(
+                " · ".join([subject, kind, *meta] + ([f"подгр. {sg}"] if sg else []))
+                for sg, subject, kind, meta in rows
+                if not subgroup or sg in (None, subgroup)
+            )
+
         a, b = visible(before), visible(after)
         if a == b:
             continue
@@ -1287,17 +1457,18 @@ def changed_schedule(parsed, rec, now, page):
     revision = parsed.get("revision", {})
     changes = list(visible_changes(revision, rec["group"], rec.get("subgroup"), now))
     size = 6
-    page = max(0, min(page, (len(changes)-1)//size))
+    page = max(0, min(page, (len(changes) - 1) // size))
     lines = ["<b>Изменения расписания</b> · " + html.escape(rec["group"])]
-    lines.extend(changes[page*size:(page+1)*size])
+    lines.extend(changes[page * size : (page + 1) * size])
     if not changes:
-        lines.append("Первая версия сохранена для сравнения." if revision.get("baseline")
-                     else "В последнем обновлении для тебя нет изменений на сегодня и будущие даты.")
+        lines.append(
+            "Первая версия сохранена для сравнения."
+            if revision.get("baseline")
+            else "В последнем обновлении для тебя нет изменений на сегодня и будущие даты."
+        )
     rows = page_navigation("changes", page, len(changes), size)
     rows.append([("Назад", "schedule")])
     return "\n\n".join(lines), keyboard(*rows)
-
-
 
 
 def read_date(value, year):
@@ -1311,8 +1482,8 @@ def read_date(value, year):
 
 def lesson_bounds(day, item):
     first, last = item["first"], item["last"]
-    start = PAIR_TIMES[f"{first}-{first+1}"].split("-")[0]
-    end = PAIR_TIMES[f"{last-1}-{last}"].split("-")[1]
+    start = PAIR_TIMES[f"{first}-{first + 1}"].split("-")[0]
+    end = PAIR_TIMES[f"{last - 1}-{last}"].split("-")[1]
     return tuple(datetime.combine(day.date(), parse_time_str(t), TZ) for t in (start, end))
 
 
@@ -1347,135 +1518,343 @@ def next_lesson_text(parsed, group, now, subgroup):
 def note_label(note):
     if isinstance(note, dict):
         due = datetime.fromisoformat(note["due"]).strftime("%d.%m.%Y")
-        return f'{note["text"]} · до {due}' + (" · ✓ сдано" if note.get("done") else "")
+        return f"{note['text']} · до {due}" + (" · ✓ сдано" if note.get("done") else "")
     return str(note)
 
 
-def broadcast_file():
-    return Path(USERS_FILE).with_name("broadcast_state.json")
-
-
-def read_broadcast():
-    path = broadcast_file()
-    return json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
-
-
-def save_broadcast(state):
-    path = broadcast_file()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
-    os.replace(tmp, path)
-
-
 def owner_id():
-    configured = os.getenv("ADMIN_USER_ID", "").strip()
-    return configured if re.fullmatch(r"[1-9][0-9]{0,15}", configured) else None
-
-
-async def myid_cmd(update, context):
-    if update.effective_chat.type != "private":
-        await update.effective_message.reply_text("Напиши /myid в личном чате с ботом.")
-        return
-    await update.effective_message.reply_text(f"Твой Telegram ID: {update.effective_user.id}")
+    value = os.getenv("ADMIN_USER_ID", "").strip()
+    return value if re.fullmatch(r"[1-9][0-9]{0,15}", value) else None
 
 
 def private_owner(update):
-    return (str(update.effective_user.id) == owner_id()
-            and update.effective_chat.type == "private")
+    return str(update.effective_user.id) == owner_id() and update.effective_chat.type == "private"
+
+
+async def myid_cmd(update, context):
+    if update.effective_chat.type == "private":
+        await update.effective_message.reply_text(f"Твой Telegram ID: {update.effective_user.id}")
+
+
+def audience(users, parsed, target):
+    mode, _, value = target.partition("=")
+    ids = []
+    for uid, rec in users.items():
+        group = rec.get("group", "")
+        if (
+            not uid.isdecimal()
+            or str(rec.get("chat_id")) != uid
+            or rec.get("blocked")
+            or rec.get("unreachable")
+        ):
+            continue
+        if (
+            mode == "all"
+            or (mode == "group" and search_key(group or "") == search_key(value))
+            or (
+                mode in ("faculty", "course")
+                and value.casefold() == str(parsed.get(mode, {}).get(group, "")).casefold()
+            )
+        ):
+            ids.append(int(uid))
+    return sorted(ids)
+
+
+def cast_markup(state):
+    if state.get("link"):
+        return InlineKeyboardMarkup([[InlineKeyboardButton(state["label"], url=state["link"])]])
+
+
+async def deliver(bot, uid, state):
+    opts = dict(chat_id=uid, parse_mode="HTML", reply_markup=cast_markup(state))
+    if state.get("photo"):
+        return await bot.send_photo(photo=state["photo"], caption=state["text"], **opts)
+    return await bot.send_message(text=state["text"], **opts)
 
 
 async def broadcast_cmd(update, context):
-    message = update.effective_message
+    msg = update.effective_message
     if not private_owner(update):
-        await message.reply_text("Команда доступна владельцу в личном чате с ботом. Узнать свой Telegram ID: /myid.")
         return
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2:
-        await message.reply_text("Напиши /broadcast и текст объявления в одном сообщении.")
-        return
-    previous = read_broadcast()
-    if previous.get("status") == "sending" and previous.get("owner") == update.effective_user.id:
-        await message.reply_text("Предыдущая рассылка ещё идёт. Я пришлю результат.")
-        return
-    ids = sorted({int(uid) for uid, rec in load_users().items()
-                  if uid.isdecimal() and isinstance(rec, dict) and str(rec.get("chat_id")) == uid})
+    old = await db(store.get, "cast")
+    if old.get("status") in ("sending", "deleting"):
+        return await msg.reply_text("Сначала дождись завершения предыдущей операции.")
+    lines = (msg.text or msg.caption or "").splitlines()
+    body = lines[0].partition(" ")[2].strip()
+    target = "all"
+    if "=" in body and re.match(r"^\w+\s*=", body) and not body.startswith(("group=", "faculty=", "course=")):
+        return await msg.reply_text("Неизвестный фильтр. Проверь адресата через /admin.")
+    if body.startswith(("@", "group=", "faculty=", "course=")):
+        target = body
+        body = ""
+    if target != "all" and not re.fullmatch(r"(group|faculty|course)=.+", target):
+        return await msg.reply_text("Укажи group=М-333, faculty=ФТКМ или course=3.")
+    rest = lines[1:]
+    opts = {}
+    if rest and rest[-1].startswith("button="):
+        label, _, link = rest.pop()[7:].partition("|")
+        if (
+            not 1 <= len(label) <= 40
+            or not re.fullmatch(r"https://[^\s]+", link)
+            or not urlparse(link).hostname
+        ):
+            return await msg.reply_text("Формат кнопки — button=Подробнее|https://www.vstu.ru/")
+        opts.update(label=label, link=link)
+    if msg.photo:
+        opts["photo"] = msg.photo[-1].file_id
+    body = "\n".join([body, *rest]).strip()
+    if not body or len(body.encode("utf-16-le")) // 2 > (990 if msg.photo else 4000):
+        return await msg.reply_text("Добавь текст до 4000 символов или до 990 для фото. Пример в /admin.")
+    ids = audience(await db(store.users), context.bot_data["parsed"], target)
     if not ids:
-        await message.reply_text("Пока нет сохранённых личных чатов.")
-        return
+        return await msg.reply_text("Нет получателей. Проверь группу, курс или факультет.")
     ident = uuid4().hex
-    heading = "📢 Объявление"
-    body = parts[1]
-    if len(heading) + 2 + len(body) > 4096:
-        await message.reply_text("Сократи текст: объявление с заголовком должно помещаться в 4096 символов.")
-        return
-    announcement = f"<b>{heading}</b>\n\n<blockquote>{html.escape(body)}</blockquote>"
-    state = dict(status="draft", id=ident, text=announcement, parse_mode="HTML", ids=ids, owner=update.effective_user.id,
-                 expires_at=(datetime.now(TZ) + timedelta(minutes=15)).timestamp(),
-                 cursor=0, sent=0, failed=0)
-    await message.reply_text(state["text"], parse_mode=state["parse_mode"])
-    save_broadcast(state)
-    await message.reply_text(f"Предпросмотр выше. Отправить в личные чаты: {len(ids)}? Подтверждение действует 15 минут.",
-                             reply_markup=keyboard([("Отправить всем", "cast:send:"+ident),
-                                                    ("Отмена", "cast:cancel:"+ident)]))
+    state = dict(
+        status="draft",
+        id=ident,
+        owner=update.effective_user.id,
+        ids=ids,
+        target=target,
+        text=f"<b>📢 Объявление</b>\n\n<blockquote>{html.escape(body)}</blockquote>",
+        expires_at=epoch() + 900,
+        **opts,
+    )
+    await deliver(context.bot, update.effective_user.id, state)
+    await db(store.put, "cast", state)
+    await msg.reply_text(
+        f"Предпросмотр · {target if target != 'all' else 'Все'} · {len(ids)} получателей\nПодтверди в течение 15 минут.",
+        reply_markup=keyboard([("Отправить", "cast:send:" + ident), ("Отмена", "cast:cancel:" + ident)]),
+    )
 
 
 async def broadcast_button(update, context):
     query = update.callback_query
-    state = read_broadcast()
+    if not private_owner(update):
+        return await query.answer("Только для владельца.")
+    state = await db(store.get, "cast")
     _, action, ident = query.data.split(":")
-    if not private_owner(update) or state.get("owner") != update.effective_user.id:
-        await query.answer("Только для владельца.")
-        return
-    if state.get("status") != "draft" or ident != state.get("id"):
-        await query.answer("Этот предпросмотр уже закрыт.")
-        return
-    if datetime.now(TZ).timestamp() >= state.get("expires_at", 0):
-        save_broadcast({})
-        await query.answer("Время подтверждения истекло.")
-        await query.edit_message_text("Черновик закрыт. Создай новое объявление через /broadcast.")
-        return
-    send = action == "send"
-    state["status"] = "sending" if send else "cancelled"
-    save_broadcast(state if send else {})
+    if (
+        state.get("owner") != update.effective_user.id
+        or state.get("status") != "draft"
+        or ident != state["id"]
+        or epoch() >= state["expires_at"]
+    ):
+        return await query.answer("Предпросмотр закрыт или устарел.")
     await query.answer()
-    await query.edit_message_text("Отправка началась." if send else "Рассылка отменена.")
+    if action == "send":
+        await db(store.start, state)
+    else:
+        await db(store.put, "cast", {})
+    await db(store.log, f"{action} · {state['target']} · {ident[:8]}")
+    await query.edit_message_text("Начал отправку." if action == "send" else "Отменено.")
 
 
 async def broadcast_tick(context):
-    state = read_broadcast()
-    if state.get("status") != "sending" or str(state.get("owner")) != owner_id():
+    state = await db(store.get, "cast")
+    if state.get("status") not in ("sending", "deleting") or str(state.get("owner")) != owner_id():
         return
-    if state.get("resume_at", 0) > datetime.now(TZ).timestamp():
+    if state.get("resume_at", 0) > epoch():
         return
-    for _ in range(10):
-        index = state["cursor"]
-        if index == len(state["ids"]):
-            unknown = index - state["sent"] - state["failed"]
-            report = (f"Рассылка завершена. Отправлено: {state['sent']}. "
-                      f"Ошибок: {state['failed']}. Без подтверждения: {unknown}.")
-            await context.bot.send_message(chat_id=state["owner"], text=report)
-            save_broadcast({})
-            return
-        # Reserve before sending: an interrupted request must not be replayed blindly.
-        state["cursor"] = index + 1
-        save_broadcast(state)
+    ident = state["id"]
+    deleting = state["status"] == "deleting"
+    source = "sent" if deleting else "queued"
+    batch = await db(store.pending, ident, source)
+    if not batch:
+        counts = await db(store.counts, ident)
+        state.update(status="done", counts=counts)
+        await db(store.put, "last", state)
+        await db(store.put, "cast", {})
+        await db(store.log, "Завершено · " + ident[:8])
+        await context.bot.send_message(chat_id=state["owner"], text=delivery_report(counts))
+        return
+    for uid, mid in batch:
+        if not await db(store.transition, ident, uid, source, "unknown"):
+            continue
+        result = "unknown"
         try:
-            await context.bot.send_message(chat_id=state["ids"][index], text=state["text"], parse_mode=state.get("parse_mode"))
+            if deleting:
+                await context.bot.delete_message(chat_id=int(uid), message_id=mid)
+                result = "deleted"
+            else:
+                async with user_lock(uid):
+                    rec = (await db(store.users, uid)).get(uid, {})
+                    if rec.get("blocked") or rec.get("unreachable") or str(rec.get("chat_id")) != uid:
+                        result = "skipped"
+                    else:
+                        msg = await deliver(context.bot, int(uid), state)
+                        result, mid = "sent", msg.message_id
         except RetryAfter as exc:
-            delay = exc.retry_after
-            seconds = delay.total_seconds() if isinstance(delay, timedelta) else delay
-            state.update(cursor=index, resume_at=datetime.now(TZ).timestamp() + seconds + 1)
-            save_broadcast(state)
+            await db(store.transition, ident, uid, "unknown", source)
+            state["resume_at"] = epoch() + retry_seconds(exc)
+            await db(store.put, "cast", state)
             return
-        except (BadRequest, Forbidden):
-            state["failed"] += 1
+        except Forbidden:
+            result = "forbidden"
+            if not deleting:
+                async with user_lock(uid):
+                    users = await db(store.users, uid)
+                    if uid in users:
+                        users[uid]["unreachable"] = True
+                        await db(store.save, users)
+        except BadRequest:
+            result = "failed"
         except NetworkError:
-            pass  # Telegram may have accepted the message before the connection failed.
-        else:
-            state["sent"] += 1
-        save_broadcast(state)
-        await asyncio.sleep(0.1)
+            # Telegram may already have accepted the send. Avoid a duplicate on restart.
+            pass
+        await db(store.transition, ident, uid, "unknown", result, mid)
+        await asyncio.sleep(0.065)
 
+
+def delivery_report(counts):
+    labels = {
+        "queued": "В очереди",
+        "sent": "Доставлено",
+        "forbidden": "Нет доступа",
+        "failed": "Ошибки",
+        "unknown": "Без подтверждения",
+        "deleted": "Удалено",
+        "skipped": "Пропущено",
+    }
+    return "📢 Рассылка\n" + "\n".join(f"{labels.get(k, k)} · {v}" for k, v in sorted(counts.items()))
+
+
+def admin_stats(users):
+    now = datetime.now(TZ)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    active = [r for r in users.values() if r.get("last_seen", 0) >= midnight]
+    daily = Counter(datetime.fromtimestamp(r["joined"], TZ).date() for r in users.values() if r.get("joined"))
+    days = [now.date() - timedelta(days=i) for i in reversed(range(7))]
+    peak = max(1, max(daily[d] for d in days))
+    graph = "\n".join(f"{d:%d.%m}  {'▰' * round(10 * daily[d] / peak)} {daily[d]}" for d in days)
+    return (
+        f"👑 Администратор · {store.backend}\n\nПользователей · {len(users)}\n"
+        f"Сегодня активны · {len(active)}\nГрупп сегодня · {len({u['group'] for u in active if u.get('group')})}\n"
+        f"Заблокированы админом · {sum(bool(r.get('blocked')) for r in users.values())}\n"
+        f"Недоступны для бота · {sum(bool(r.get('unreachable')) for r in users.values())}\n\n"
+        "Новые за 7 дней · с момента обновления\n" + graph
+    )
+
+
+async def admin(update, context):
+    query = update.callback_query
+    if not private_owner(update):
+        if query:
+            return await query.answer("Только для владельца.")
+        return await update.effective_message.reply_text("Доступ только владельцу в личном чате.")
+    action = query.data[4:] if query else "home"
+    if query:
+        await query.answer()
+    if action != "log":
+        await db(store.log, action)
+    rows = [[("‹ Панель", "adm:home")]]
+    if action == "home":
+        text = admin_stats(await db(store.users))
+        rows = [
+            [("👥 Пользователи", "adminusers:0"), ("🎓 Группы", "adm:groups:0")],
+            [("📢 Рассылка", "adm:help"), ("📊 Доставка", "adm:delivery")],
+            [("🛡 Защита", "adm:security"), ("📋 Журнал", "adm:log")],
+            [("💾 Создать копию", "adm:backup"), ("⚙️ Состояние", "adm:health")],
+        ]
+    elif action == "help":
+        text = (
+            "📢 Объявления\n\n/broadcast Текст для всех\n\n/broadcast group=М-333\nТекст для группы\n"
+            "button=Сайт|https://www.vstu.ru/\n\nВместо group можно указать faculty=ФТКМ или course=3. "
+            "Адресат указывается на первой строке. Кнопка необязательна. Для фото используй команду в подписи. "
+            "Перед отправкой проверь предпросмотр."
+        )
+    elif action == "security":
+        text = (
+            "🛡 Доступ по Telegram ID владельца. Защита от частых нажатий включена.\n"
+            "/block 123456 — запретить доступ\n/unblock 123456 — вернуть доступ\n"
+            "ID можно посмотреть в списке пользователей. Данные не удаляются."
+        )
+    elif action == "backup":
+        count = await make_backup(context)
+        text = f"Сохранено профилей · {count}. Копия в data/backups."
+    elif action == "health":
+        info = context.bot_data
+        text = (
+            f"База · {store.backend}\nГрупп · {len(info['parsed']['groups'])}\n"
+            f"{info.get('sync', 'Загрузка расписания')}\n{info.get('exam_sync', 'Проверка экзаменов ожидается')}\n"
+            f"Проверка рассылки · {info.get('last_dispatch', 'ожидается')}\nКопия · {info.get('backup', 'ожидается')}"
+        )
+    elif action == "log":
+        text = "📋 Последние события\n" + "\n".join(
+            f"{datetime.fromtimestamp(ts, TZ):%d.%m %H:%M}  {val}" for ts, val in await db(store.history)
+        )
+    elif action.startswith("groups:"):
+        page = int(action.split(":")[1])
+        users = await db(store.users)
+        counts = Counter(r.get("group") or "Без группы" for r in users.values()).most_common()
+        faculties = sorted(set(context.bot_data["parsed"].get("faculty", {}).values()))
+        text = (
+            "🎓 Факультеты · "
+            + ", ".join(faculties)
+            + "\nГруппы\n"
+            + "\n".join(f"{g} · {n}" for g, n in counts[page * 25 : page * 25 + 25])
+        )
+        rows = page_navigation("adm:groups", page, len(counts), 25) + rows
+    elif action == "delivery":
+        state = await db(store.get, "cast")
+        if state.get("status") not in ("sending", "deleting"):
+            state = await db(store.get, "last")
+        text = "Рассылок пока нет."
+        if state:
+            counts = await db(store.counts, state["id"])
+            text = (
+                delivery_report(counts)
+                + "\n"
+                + state["target"]
+                + " · "
+                + datetime.fromtimestamp(state["started"], TZ).strftime("%d.%m %H:%M")
+            )
+            if counts.get("sent") and state["status"] == "done" and epoch() - state["started"] < 172800:
+                rows.insert(0, [("Удалить объявление…", "adm:ask:" + state["id"])])
+    elif action.startswith(("ask:", "erase:")):
+        ident = action.split(":")[1]
+        state = await db(store.get, "last")
+        if (
+            not state
+            or state["id"] != ident
+            or str(state["owner"]) != owner_id()
+            or epoch() - state["started"] >= 172800
+            or await db(store.get, "cast")
+        ):
+            text = "Операция недоступна. Проверь срок и незавершённые рассылки."
+        elif action.startswith("ask:"):
+            text = (
+                "Удалить последнее объявление у получателей? Это необратимо.\n"
+                + html.unescape(re.sub("<[^>]*>", "", state["text"]))[:500]
+            )
+            rows.insert(0, [("Да, удалить", "adm:erase:" + ident)])
+        else:
+            state.update(status="deleting", resume_at=0)
+            await db(store.put, "cast", state)
+            text = "Удаление запущено."
+    else:
+        return
+    if query and query.data.startswith("adm:groups:"):
+        await query.edit_message_text(text, reply_markup=keyboard(*rows))
+    else:
+        await update.effective_message.reply_text(text, reply_markup=keyboard(*rows))
+
+
+async def moderation(update, context):
+    if not private_owner(update):
+        return
+    msg = update.effective_message
+    target = context.args[0] if len(context.args) == 1 else ""
+    if not target.isdecimal() or target == owner_id():
+        return await msg.reply_text("Укажи ID другого пользователя.")
+    async with user_lock(target) if user_lock(target) is not user_lock(owner_id()) else nullcontext():
+        users = await db(store.users, target)
+        if target not in users:
+            return await msg.reply_text("Такого пользователя нет.")
+        block = msg.text.split()[0].split("@")[0] == "/block"
+        users[target]["blocked"] = block
+        await db(store.save, users)
+        await db(store.log, ("Блокировка " if block else "Разблокировка ") + target)
+    await msg.reply_text("Доступ закрыт." if block else "Доступ восстановлен.")
 
 
 async def status_cmd(update, context):
@@ -1495,7 +1874,6 @@ async def status_cmd(update, context):
         f"Планировщик: {'работает' if jobs and context.job_queue.scheduler.running else 'остановлен'}\n"
         f"Последняя проверка: {tick.strftime('%H:%M:%S') if tick else 'ожидается'}"
     )
-
 
 
 def message_pages(text, limit=3500):
@@ -1533,8 +1911,14 @@ async def show_page(bot, chat_id, rec, pages, markup, index):
             reason = str(exc).lower()
             if "message is not modified" in reason:
                 return old[-1]
-            if not any(msg in reason for msg in ("message to edit not found", "message can't be edited",
-                                                 "message can not be edited")):
+            if not any(
+                msg in reason
+                for msg in (
+                    "message to edit not found",
+                    "message can't be edited",
+                    "message can not be edited",
+                )
+            ):
                 raise
     msg = await bot.send_message(**kwargs)
     return msg.message_id
@@ -1545,8 +1929,12 @@ async def send_long_message(bot, chat_id, text, reply_markup=None, users=None, u
     if rec is None:
         ids = []
         for i, page in enumerate(pages):
-            msg = await bot.send_message(chat_id=chat_id, text=page, parse_mode="HTML",
-                                         reply_markup=reply_markup if i == len(pages)-1 else None)
+            msg = await bot.send_message(
+                chat_id=chat_id,
+                text=page,
+                parse_mode="HTML",
+                reply_markup=reply_markup if i == len(pages) - 1 else None,
+            )
             ids.append(msg.message_id)
         return ids
     mid = await show_page(bot, chat_id, rec, pages, reply_markup, 0)
@@ -1556,9 +1944,8 @@ async def send_long_message(bot, chat_id, text, reply_markup=None, users=None, u
         rec.pop("screen_pages", None)
     rec["last_bot_message_ids"] = [mid]
     users[uid] = rec
-    save_users(users)
+    await db(store.save, users)
     return [mid]
-
 
 
 async def start_cmd(update, context):
@@ -1566,7 +1953,7 @@ async def start_cmd(update, context):
 
 
 async def menu_cmd(update, context):
-    users = load_users()
+    users = await db(store.users, str(update.effective_user.id))
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
@@ -1584,7 +1971,7 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     txt = " ".join(update.message.text.split()).strip()
     if not txt:
         return
-    users = load_users()
+    users = await db(store.users, str(update.effective_user.id))
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
@@ -1600,9 +1987,9 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
     if mode == "search" and rec.get("group"):
         answer = subject_search(parsed, rec["group"], rec.get("subgroup"), txt, datetime.now(TZ))
-        await send_long_message(context.bot, chat_id, answer,
-                                reply_markup=back_to("schedule"),
-                                users=users, uid=uid, rec=rec)
+        await send_long_message(
+            context.bot, chat_id, answer, reply_markup=back_to("schedule"), users=users, uid=uid, rec=rec
+        )
         return
     if mode in {"date", "deadline_time"}:
         kb = back_only_keyboard()
@@ -1620,8 +2007,7 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 rec.pop("input_mode")
                 rec["deadline_time"] = format_time_str(t)
                 text, kb = alert_settings(rec)
-        await send_long_message(context.bot, chat_id, text, reply_markup=kb,
-                                users=users, uid=uid, rec=rec)
+        await send_long_message(context.bot, chat_id, text, reply_markup=kb, users=users, uid=uid, rec=rec)
         return
 
     sem_ctx = rec.get("awaiting_sem_note")
@@ -1638,8 +2024,15 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 today = datetime.now(TZ)
                 due = read_date(raw_date, today.year)
                 if not body or not due or due.date() < today.date():
-                    await send_long_message(context.bot, chat_id, "Введи сегодняшнюю или будущую дату и текст заметки.",
-                                            reply_markup=back_only_keyboard(), users=users, uid=uid, rec=rec)
+                    await send_long_message(
+                        context.bot,
+                        chat_id,
+                        "Введи сегодняшнюю или будущую дату и текст заметки.",
+                        reply_markup=back_only_keyboard(),
+                        users=users,
+                        uid=uid,
+                        rec=rec,
+                    )
                     return
                 s_notes.append({"text": body, "due": due.date().isoformat(), "id": uuid4().hex})
             else:
@@ -1653,7 +2046,6 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 users=users,
                 uid=uid,
                 rec=rec,
-
             )
             return
 
@@ -1671,7 +2063,6 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 users=users,
                 uid=uid,
                 rec=rec,
-
             )
             return
         if rec.get("awaiting_time"):
@@ -1683,7 +2074,6 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 users=users,
                 uid=uid,
                 rec=rec,
-
             )
             return
 
@@ -1697,7 +2087,6 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -1710,13 +2099,12 @@ async def text_menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         users=users,
         uid=uid,
         rec=rec,
-
     )
 
 
 async def group_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     parsed = context.bot_data["parsed"]
-    users = load_users()
+    users = await db(store.users, str(update.effective_user.id))
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
@@ -1736,12 +2124,11 @@ async def group_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         users=users,
         uid=uid,
         rec=rec,
-
     )
 
 
 async def today_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    users = load_users()
+    users = await db(store.users, str(update.effective_user.id))
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
     rec = get_user_record(users, uid, chat_id)
@@ -1761,10 +2148,11 @@ async def today_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
-    text = format_day_text(context.bot_data["parsed"], group, datetime.now(TZ), "Сегодня", rec.get("subgroup"))
+    text = format_day_text(
+        context.bot_data["parsed"], group, datetime.now(TZ), "Сегодня", rec.get("subgroup")
+    )
     await send_long_message(
         context.bot,
         chat_id,
@@ -1773,7 +2161,6 @@ async def today_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         users=users,
         uid=uid,
         rec=rec,
-
     )
 
 
@@ -1795,7 +2182,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     clicked_msg_id = query.message.message_id
     data = query.data
 
-    users = load_users()
+    users = await db(store.users, str(update.effective_user.id))
     rec = get_user_record(users, uid, chat_id)
 
     if data.startswith("screen:"):
@@ -1807,7 +2194,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 mid = await show_page(context.bot, chat_id, rec, state["pages"], kb, page)
                 rec["last_bot_message_ids"] = [mid]
                 users[uid] = rec
-                save_users(users)
+                await db(store.save, users)
         return
     if data == "open_home":
         rec["last_bot_message_ids"] = []
@@ -1817,13 +2204,32 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     rec["awaiting_time"] = False
     rec["awaiting_sem_note"] = None
     if data == "sources":
-        labels = ["ФТКМ", "ФЭВТ", "ФАТ", "ФАСТиВ", "ФТПП", "ФЭУ", "ХТФ", "Магистратура",
-                  "Вечерний · Кировский", "Вечерний · Красноармейский", "ФПИК", "Аспирантура"]
+        labels = [
+            "ФТКМ",
+            "ФЭВТ",
+            "ФАТ",
+            "ФАСТиВ",
+            "ФТПП",
+            "ФЭУ",
+            "ХТФ",
+            "Магистратура",
+            "Вечерний · Кировский",
+            "Вечерний · Красноармейский",
+            "ФПИК",
+            "Аспирантура",
+        ]
         buttons = [InlineKeyboardButton(label, url=CATALOG + dep) for label, dep in zip(labels, DEPARTMENTS)]
-        rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
+        rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
         rows.append([InlineKeyboardButton("В меню", callback_data="back_menu")])
-        await send_long_message(context.bot, chat_id, "Расписания на сайте ВолгГТУ · выбери раздел.",
-                                InlineKeyboardMarkup(rows), users, uid, rec)
+        await send_long_message(
+            context.bot,
+            chat_id,
+            "Расписания на сайте ВолгГТУ · выбери раздел.",
+            InlineKeyboardMarkup(rows),
+            users,
+            uid,
+            rec,
+        )
         return
     if data.startswith("pick:"):
         name = next((g for g in parsed["groups"] if subject_key("group", g) == data[5:]), None)
@@ -1834,9 +2240,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         text = "Список изменился. Открой поиск заново."
         if action == "lookup" and value in {"teacher", "group", "gap"}:
             rec["input_mode"] = value
-            text = {"teacher": "Введи фамилию преподавателя или её часть.",
-                    "group": "Введи номер или часть названия группы.",
-                    "gap": "Введи вторую группу. Найду общие окна от 30 минут между парами за ближайшие 14 дней."}[value]
+            text = {
+                "teacher": "Введи фамилию преподавателя или её часть.",
+                "group": "Введи номер или часть названия группы.",
+                "gap": "Введи вторую группу. Найду общие окна от 30 минут между парами за ближайшие 14 дней.",
+            }[value]
         elif action == "directory" and value.isdecimal():
             rec["input_mode"] = rec.get("directory", ["group"])[0]
             text, kb = directory_results(parsed, rec, int(value))
@@ -1852,7 +2260,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 kb = back_to("schedule")
         await send_long_message(context.bot, chat_id, text, kb, users, uid, rec)
         return
-    if data in {"remaining", "search", "updates:on", "updates:off"} or data.startswith(("tasks:", "changes:", "done:", "finish:")):
+    if data in {"remaining", "search", "updates:on", "updates:off"} or data.startswith(
+        ("tasks:", "changes:", "done:", "finish:")
+    ):
         group = rec.get("group")
         kb = back_to("back_menu")
         now = datetime.now(TZ)
@@ -1886,13 +2296,23 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await send_long_message(context.bot, chat_id, text, reply_markup=kb, users=users, uid=uid, rec=rec)
         return
 
-    if data in {"alerts", "lead_menu", "deadline_menu", "subgroups", "view:next", "view:date"} or data.startswith(("lead:", "subgroup:", "deadline:", "dated_note:")):
+    if data in {
+        "alerts",
+        "lead_menu",
+        "deadline_menu",
+        "subgroups",
+        "view:next",
+        "view:date",
+    } or data.startswith(("lead:", "subgroup:", "deadline:", "dated_note:")):
         group = rec.get("group")
         text, kb = alert_settings(rec)
         if data == "lead_menu":
             text = "<b>Напоминание перед парой</b>\nЗа сколько минут прислать предмет и аудиторию?"
-            kb = keyboard([("За 5 мин", "lead:5"), ("За 10 мин", "lead:10"), ("За 15 мин", "lead:15")],
-                          [("Выключить перед парами", "lead:0")], [("Назад", "alerts")])
+            kb = keyboard(
+                [("За 5 мин", "lead:5"), ("За 10 мин", "lead:10"), ("За 15 мин", "lead:15")],
+                [("Выключить перед парами", "lead:0")],
+                [("Назад", "alerts")],
+            )
         elif data.startswith("lead:"):
             value = data.split(":")[1]
             if value in {"0", "5", "10", "15"}:
@@ -1900,8 +2320,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             text, kb = alert_settings(rec)
         elif data == "deadline_menu":
             rec["input_mode"] = "deadline_time"
-            text = ("<b>Дедлайны</b>\nНапиши время напоминания за день до срока "
-                    "по Волгограду, например 18:00.")
+            text = "<b>Дедлайны</b>\nНапиши время напоминания за день до срока по Волгограду, например 18:00."
             kb = keyboard([("Выключить напоминания о дедлайнах", "deadline:off")], [("Назад", "alerts")])
         elif data == "deadline:off":
             rec["deadline_time"] = None
@@ -1910,9 +2329,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             text, kb = "Сначала выбери группу.", groups_keyboard(parsed["groups"])
         elif data == "subgroups":
             selected = rec.get("subgroup") or "обе"
-            text = f"<b>{html.escape(group)} · подгруппа</b>\nСейчас выбрано: {selected}. Общие пары видны всем."
-            kb = keyboard([("Первая", "subgroup:1"), ("Вторая", "subgroup:2")],
-                          [("Обе подгруппы", "subgroup:0")], [("Назад", "settings")])
+            text = (
+                f"<b>{html.escape(group)} · подгруппа</b>\nСейчас выбрано: {selected}. Общие пары видны всем."
+            )
+            kb = keyboard(
+                [("Первая", "subgroup:1"), ("Вторая", "subgroup:2")],
+                [("Обе подгруппы", "subgroup:0")],
+                [("Назад", "settings")],
+            )
         elif data.startswith("subgroup:"):
             value = data.split(":")[1]
             if value in {"0", "1", "2"}:
@@ -1929,13 +2353,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if key not in parsed["subject_index"].get(group, {}):
                 return
             rec["awaiting_sem_note"] = {"group": group, "h_key": key, "dated": True}
-            text = ("<b>Заметка с дедлайном</b>\nПришли дату и текст одним сообщением, "
-                    "например <i>18.12.2026 Сдать отчёт</i>.\n"
-                    "Напоминания включаются отдельно в разделе «Уведомления».")
+            text = (
+                "<b>Заметка с дедлайном</b>\nПришли дату и текст одним сообщением, "
+                "например <i>18.12.2026 Сдать отчёт</i>.\n"
+                "Напоминания включаются отдельно в разделе «Уведомления»."
+            )
             kb = back_only_keyboard()
         await send_long_message(context.bot, chat_id, text, reply_markup=kb, users=users, uid=uid, rec=rec)
         return
-
 
     if data in {"back_menu", "schedule", "works", "settings"}:
         text, kb = section_screen(data, parsed, rec, datetime.now(TZ))
@@ -1953,7 +2378,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -1968,7 +2392,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -1984,7 +2407,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2000,7 +2422,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2023,7 +2444,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2037,7 +2457,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2052,7 +2471,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2068,7 +2486,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 users=users,
                 uid=uid,
                 rec=rec,
-
             )
             return
 
@@ -2083,7 +2500,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2103,7 +2519,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             users=users,
             uid=uid,
             rec=rec,
-
         )
         return
 
@@ -2122,7 +2537,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         text, kb = exam_screen(context.bot_data.get("exams", {}), group, data)
     else:
         users[uid] = rec
-        save_users(users)
+        await db(store.save, users)
         return
 
     await send_long_message(
@@ -2133,7 +2548,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         users=users,
         uid=uid,
         rec=rec,
-
     )
 
 
@@ -2144,15 +2558,25 @@ def due_notifications(parsed, rec, now):
     if rec.get("change_alerts") and revision.get("id") != rec.get("seen_revision"):
         changes = list(visible_changes(revision, group, subgroup, now))
         if changes:
-            yield ("revision-" + revision["id"], "<b>Обновилось расписание</b>\n\n"
-                   + "\n\n".join(changes[:2])
-                   + "\n\nВсе изменения — в разделе «Изменения расписания».")
+            yield (
+                "revision-" + revision["id"],
+                "<b>Обновилось расписание</b>\n\n"
+                + "\n\n".join(changes[:2])
+                + "\n\nВсе изменения — в разделе «Изменения расписания».",
+            )
     if group not in parsed["groups"]:
         return
     if not any(rec.get(key) for key in ("send_time", "lead_minutes", "deadline_time")):
         return
-    lessons = get_active_lessons_for_date(parsed, group, now, subgroup)
     daily = parse_time_str(rec.get("send_time"))
+    lead = rec.get("lead_minutes")
+    reminder = parse_time_str(rec.get("deadline_time"))
+    if not lead and not (reminder and now.time() >= reminder):
+        if not daily or not timedelta(0) <= now - datetime.combine(now.date(), daily, TZ) < timedelta(
+            minutes=10
+        ):
+            return
+    lessons = get_active_lessons_for_date(parsed, group, now, subgroup)
     if daily and resolve_week_key(parsed, now, group) and (now.weekday() < 5 or lessons):
         when = datetime.combine(now.date(), daily, TZ)
         if when <= now < when + timedelta(minutes=10):
@@ -2172,25 +2596,13 @@ def due_notifications(parsed, rec, now):
         for subject, notes in rec.get("sem_notes", {}).get(group, {}).items():
             for note in notes:
                 if isinstance(note, dict) and note.get("due") == tomorrow and not note.get("done"):
-                    yield ("due-" + note["id"], "<b>Завтра дедлайн</b>\n"
-                           + html.escape(subject) + "\n" + html.escape(note_label(note)))
-
-
-# Handlers and a dispatch for one recipient must not overwrite each other's JSON snapshot.
-state_lock = asyncio.Lock()
-
-
-def record_activity(update):
-    user = update.effective_user
-    if not user or user.is_bot:
-        return
-    users = load_users()
-    rec = users.setdefault(str(user.id), {})
-    if not isinstance(rec, dict):
-        return
-    rec.update(last_seen=int(datetime.now(TZ).timestamp()),
-               display_name=user.full_name, username=user.username)
-    save_users(users)
+                    yield (
+                        "due-" + note["id"],
+                        "<b>Завтра дедлайн</b>\n"
+                        + html.escape(subject)
+                        + "\n"
+                        + html.escape(note_label(note)),
+                    )
 
 
 def user_report(users, now, page):
@@ -2206,14 +2618,12 @@ def user_report(users, now, page):
     for days, label in [(1, "24 часа"), (7, "7 дней"), (30, "30 дней")]:
         count = sum(timestamp - days * 86400 <= t <= timestamp for t in seen)
         lines.append(f"Активны за {label}: {count}")
-    if groups:
-        lines.extend(["", "<b>По группам</b>", " · ".join(
-            f"{html.escape(name)}: {count}" for name, count in sorted(groups.items()))])
+    lines.append(f"Групп и категорий: {len(groups)} · подробнее в /admin")
     size = 10
     last_page = max(0, (len(members) - 1) // size)
     page = min(max(0, page), last_page)
     lines.extend(["", f"<b>Список · {page + 1}/{last_page + 1}</b>"])
-    for uid, rec in members[page*size:(page+1)*size]:
+    for uid, rec in members[page * size : (page + 1) * size]:
         name = " ".join((rec.get("display_name") or "Имя пока неизвестно").split())
         username = rec.get("username")
         label = html.escape(name) + (f" · @{html.escape(username)}" if username else "")
@@ -2234,7 +2644,7 @@ async def users_report(update, context):
             await update.effective_message.reply_text("Статистика доступна владельцу в личном чате.")
         return
     page = int(query.data.split(":")[1]) if query else 0
-    text, markup = user_report(load_users(), datetime.now(TZ), page)
+    text, markup = user_report(await db(store.users), datetime.now(TZ), page)
     if query:
         await query.answer()
         try:
@@ -2246,73 +2656,181 @@ async def users_report(update, context):
         await update.effective_message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
 
+# Serialise updates per account, not across unrelated Telegram chats.
+locks = [asyncio.Lock() for _ in range(512)]
+recent = OrderedDict()
+backup_lock = asyncio.Lock()
+
+
+def user_lock(uid):
+    return locks[int(uid) % len(locks)]
+
+
+def epoch():
+    return int(datetime.now(TZ).timestamp())
+
+
+def retry_seconds(exc):
+    delay = exc.retry_after
+    return (delay.total_seconds() if isinstance(delay, timedelta) else delay) + 1
+
+
+def too_fast(uid, now):
+    hits = [t for t in recent.pop(uid, []) if now - t < 3]
+    limited = len(hits) >= 6
+    if not limited:
+        hits.append(now)
+    recent[uid] = hits
+    if len(recent) > 20000:
+        recent.popitem(last=False)
+    return limited
+
 
 def serialized(handler):
     @wraps(handler)
     async def wrapped(update, context):
-        async with state_lock:
-            record_activity(update)
+        user = update.effective_user
+        if not user or user.is_bot:
+            return
+        uid = str(user.id)
+        if too_fast(uid, asyncio.get_running_loop().time()):
+            if update.callback_query:
+                await update.callback_query.answer("Подожди пару секунд.")
+            return
+        async with user_lock(uid):
+            users = await db(store.users, uid)
+            if uid not in users:
+                users[uid] = {"joined": epoch()}
+            rec = users[uid]
+            if rec.get("blocked") and uid != owner_id():
+                if update.callback_query:
+                    await update.callback_query.answer("Доступ ограничен.")
+                return
+            rec.update(last_seen=epoch(), display_name=user.full_name, username=user.username)
+            if update.effective_chat.type == "private":
+                rec.pop("unreachable", None)
+            await db(store.save, users)
+            if private_owner(update) and handler in (broadcast_cmd, moderation, users_report, status_cmd):
+                await db(store.log, handler.__name__)
             return await handler(update, context)
+
     return wrapped
+
+
+async def make_backup(context):
+    async with backup_lock:
+        now = datetime.now(TZ)
+        count = await db(store.backup, now.date().isoformat())
+        context.bot_data["backup"] = now.strftime("%d.%m %H:%M")
+        return count
+
+
+async def alert(context, reason):
+    now = epoch()
+    key = "alert:" + reason
+    if now - context.bot_data.get(key, 0) < 1800:
+        return
+    context.bot_data[key] = now
+    if owner_id():
+        try:
+            await context.bot.send_message(chat_id=int(owner_id()), text="⚠️ " + reason)
+        except TelegramError:
+            logging.warning("Не удалось уведомить владельца")
+    try:
+        await db(store.log, reason)
+    except Exception:
+        logging.warning("Журнал базы недоступен")
+
+
+async def dispatch_one(context, uid):
+    info = context.bot_data
+    if info.get("pause_until", 0) > epoch():
+        return
+    async with user_lock(uid):
+        users = await db(store.users, uid)
+        rec = users.get(uid)
+        if not rec or rec.get("blocked") or rec.get("unreachable") or str(rec.get("chat_id")) != uid:
+            return
+        parsed = info["parsed"]
+        now = datetime.now(TZ)
+        today = now.date().isoformat()
+        sent = rec.get("sent_notifications", {})
+        if sent.get("date") != today:
+            sent = {"date": today, "keys": []}
+        for key, text in due_notifications(parsed, rec, now):
+            if key in sent["keys"]:
+                continue
+            # Reserve before sending. A timeout may happen after delivery.
+            sent["keys"].append(key)
+            rec["sent_notifications"] = sent
+            previous = rec.get("seen_revision")
+            if key.startswith("revision-"):
+                rec["seen_revision"] = parsed["revision"]["id"]
+            await db(store.save, users)
+            try:
+                await send_long_message(
+                    context.bot, int(uid), text, reply_markup=keyboard([("Открыть меню", "open_home")])
+                )
+            except RetryAfter as exc:
+                info["pause_until"] = epoch() + retry_seconds(exc)
+                sent["keys"].remove(key)
+                rec["seen_revision"] = previous
+                await db(store.save, users)
+                return
+            except Forbidden:
+                rec["unreachable"] = True
+                await db(store.save, users)
+                return
+            except TelegramError as exc:
+                await alert(context, "Сбой уведомления · " + type(exc).__name__)
+                return
 
 
 async def minute_dispatch_job(context):
     info = context.bot_data
     if "excel_signature" in info:
-        try:
-            stat = Path(EXCEL_FILE).stat()
-            if (stat.st_mtime_ns, stat.st_size) != info["excel_signature"]:
-                await reload_catalog(info)
-        except Exception as exc:
-            print(f"Не удалось обновить Excel: {type(exc).__name__}: {exc}", flush=True)
-    parsed = context.bot_data["parsed"]
-    # Take a fresh snapshot per recipient, allowing settings changes between recipients.
-    snapshot = load_users()
-    tick = datetime.now(TZ)
-    for uid, info in snapshot.items():
-        if not isinstance(info, dict) or not info.get("chat_id"):
+        stat = Path(EXCEL_FILE).stat()
+        if (stat.st_mtime_ns, stat.st_size) != info["excel_signature"]:
+            await reload_catalog(info)
+    parsed = info["parsed"]
+    snapshot = await db(store.subscribers)
+    now = datetime.now(TZ)
+    pending = []
+    for i, (uid, rec) in enumerate(snapshot.items()):
+        if i % 100 == 0:
+            await asyncio.sleep(0)
+        if not rec.get("chat_id") or rec.get("blocked") or rec.get("unreachable"):
             continue
-        ledger = info.get("sent_notifications", {})
-        sent_today = ledger.get("keys", []) if ledger.get("date") == tick.date().isoformat() else []
-        if not any(key not in sent_today for key, _ in due_notifications(parsed, info, tick)):
-            continue
-        async with state_lock:
-            users = load_users()
-            rec = users.get(uid)
-            if not isinstance(rec, dict) or not rec.get("chat_id"):
-                continue
-            now = datetime.now(TZ)
-            today = now.date().isoformat()
-            sent = rec.get("sent_notifications", {})
-            if sent.get("date") != today:
-                sent = {"date": today, "keys": []}
-            for key, text in due_notifications(parsed, rec, now):
-                if key in sent["keys"]:
-                    continue
-                try:
-                    await send_long_message(context.bot, rec["chat_id"], text,
-                                            reply_markup=keyboard([("Открыть меню", "open_home")]))
-                except TelegramError as exc:
-                    print(f"Ошибка рассылки: {type(exc).__name__}", flush=True)
-                    break
-                if key.startswith("revision-"):
-                    rec["seen_revision"] = parsed["revision"]["id"]
-                sent["keys"].append(key)
-                rec["sent_notifications"] = sent
-                save_users(users)
-    context.bot_data["last_dispatch"] = datetime.now(TZ)
-
+        ledger = rec.get("sent_notifications", {})
+        keys = ledger.get("keys", []) if ledger.get("date") == now.date().isoformat() else []
+        if any(k not in keys for k, _ in due_notifications(parsed, rec, now)):
+            pending.append(uid)
+    for i in range(0, len(pending), 12):
+        if info.get("pause_until", 0) > epoch():
+            break
+        results = await asyncio.gather(
+            *(dispatch_one(context, uid) for uid in pending[i : i + 12]), return_exceptions=True
+        )
+        for error in results:
+            if isinstance(error, Exception):
+                await alert(context, "Ошибка планировщика · " + type(error).__name__)
+    info["last_dispatch"] = datetime.now(TZ)
 
 
 async def handle_bot_error(update, context):
     error = context.error
     log = logging.getLogger(__name__)
-    if (update is None and getattr(context, "job", None) is None
-            and isinstance(error, NetworkError) and not isinstance(error, BadRequest)):
+    if (
+        update is None
+        and getattr(context, "job", None) is None
+        and isinstance(error, NetworkError)
+        and not isinstance(error, BadRequest)
+    ):
         reason = "Bad Gateway" if "bad gateway" in str(error).lower() else type(error).__name__
         log.warning("Сбой получения обновлений Telegram (%s). Повтор автоматический.", reason)
         return
     log.error("Ошибка обработки события Telegram", exc_info=error)
+    await alert(context, "Ошибка бота · " + type(error).__name__)
 
 
 def main() -> None:
@@ -2322,18 +2840,45 @@ def main() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    if not BOT_TOKEN:
+        raise RuntimeError("Укажи BOT_TOKEN в настройках хостинга.")
+    count = store.init()
+    print(f"Хранилище {store.backend} · профилей {count}", flush=True)
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .concurrent_updates(16)
+        .rate_limiter(AIORateLimiter(overall_max_rate=23, max_retries=1))
+        .build()
+    )
+    if not owner_id():
+        print("Админ-панель закрыта. Задайте ADMIN_USER_ID в настройках.", flush=True)
     app.add_error_handler(handle_bot_error)
-    app.bot_data.update(load_schedule_version(EXCEL_FILE, Path(USERS_FILE).with_name("schedule_history.json")))
+    app.bot_data.update(load_schedule_version(EXCEL_FILE, DATA / "schedule_history.json"))
     parsed = app.bot_data["parsed"]
     app.bot_data["version"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:10]
 
+    app.add_handler(CommandHandler("admin", serialized(admin)))
+    app.add_handler(
+        CallbackQueryHandler(
+            serialized(admin),
+            pattern=r"^adm:(home|help|groups:\d+|security|backup|health|log|delivery|(?:ask|erase):[a-f0-9]{32})$",
+        )
+    )
+    app.add_handler(CommandHandler(["block", "unblock"], serialized(moderation)))
+    app.add_handler(
+        MessageHandler(
+            filters.PHOTO & filters.CaptionRegex(r"^/broadcast(?:\s|$)"), serialized(broadcast_cmd)
+        )
+    )
     app.add_handler(CommandHandler("start", serialized(start_cmd)))
     app.add_handler(CommandHandler("menu", serialized(menu_cmd)))
     app.add_handler(CommandHandler("group", serialized(group_cmd)))
     app.add_handler(CommandHandler("today", serialized(today_cmd)))
     app.add_handler(CommandHandler("broadcast", serialized(broadcast_cmd)))
-    app.add_handler(CallbackQueryHandler(serialized(broadcast_button), pattern=r"^cast:(send|cancel):[0-9a-f]{32}$"))
+    app.add_handler(
+        CallbackQueryHandler(serialized(broadcast_button), pattern=r"^cast:(send|cancel):[0-9a-f]{32}$")
+    )
     app.add_handler(CommandHandler("myid", serialized(myid_cmd)))
     app.add_handler(CommandHandler("users", serialized(users_report)))
     app.add_handler(CallbackQueryHandler(serialized(users_report), pattern=r"^adminusers:[0-9]+$"))
@@ -2342,13 +2887,23 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, serialized(text_menu_handler)))
 
     app.bot_data["exams"] = read_exams()
+    app.job_queue.run_once(make_backup, when=5, name="startup_backup")
+    app.job_queue.run_daily(make_backup, time=time(3, 10, tzinfo=TZ), name="daily_backup")
     app.job_queue.run_repeating(refresh_exams, interval=21600, first=10, name="exam_refresh")
     app.job_queue.run_repeating(refresh_catalog, interval=21600, first=3, name="catalog_refresh")
-    app.job_queue.run_repeating(broadcast_tick, interval=3, first=2, name="owner_broadcast",
-                                job_kwargs={"max_instances": 1, "coalesce": True})
     app.job_queue.run_repeating(
-        minute_dispatch_job, interval=20, first=1, name="minute_schedule_dispatch",
-        job_kwargs={"coalesce": True, "max_instances": 1, "misfire_grace_time": 60}
+        broadcast_tick,
+        interval=2,
+        first=2,
+        name="owner_broadcast",
+        job_kwargs={"max_instances": 1, "coalesce": True},
+    )
+    app.job_queue.run_repeating(
+        minute_dispatch_job,
+        interval=20,
+        first=1,
+        name="minute_schedule_dispatch",
+        job_kwargs={"coalesce": True, "max_instances": 1, "misfire_grace_time": 60},
     )
     print(f"Запущено. Групп: {len(parsed['groups'])}", flush=True)
     app.run_polling(bootstrap_retries=5)
