@@ -18,7 +18,7 @@ const button=(id,label,cls='')=>'<button class="'+cls+'" data-do="'+id+'">'+labe
 const blank=(name,text,extra='')=>'<div class="empty">'+icon(name,29)+'<h3>'+esc(text)+'</h3>'+extra+'</div>';
 function toast(t){clearTimeout(timer);$('#toast').textContent=t;timer=setTimeout(()=>$('#toast').textContent='',3200)}
 async function api(url,options){
- const r=await fetch(url,{...options,signal:AbortSignal.timeout(14000)});
+ const r=await fetch(url,{...options,signal:AbortSignal.timeout?.(14000)});
  if(!r.ok){const t=await r.text();throw Error(t.length<130&&/[а-я]/i.test(t)?t:'Не удалось загрузить данные. Попробуй ещё раз.')}
  return r.json()
 }
@@ -39,7 +39,7 @@ function schedule(){
  const selected=today?list.find(x=>time<x.end):null;
  let banner;
  if(selected)banner=hero(time>=selected.start?'Идёт сейчас · до '+selected.end:'Следующая пара · '+selected.start,short(selected.title),selected.room||selected.kind);
- else if(list.length)banner=hero(today?'На сегодня всё':fmt(day,{weekday:'long'}),count(list),list[0].start+' – '+list.reduce((v,x)=>v>x.end?v:x.end,''));
+ else if(list.length)banner=hero(today?'На сегодня всё':fmt(day,{weekday:'long'}),count(list.length),list[0].start+' – '+list.reduce((v,x)=>v>x.end?v:x.end,''));
  else banner=hero(current.label?'Свободный день':'Расписание',current.label?'Пар нет':'Нет данных',title(day));
  const dates=days.map((x,i)=>'<button data-do="d'+i+'" class="'+(x.day===day?'sel ':'')+(x.day===catalog.today?'today':'')+'" aria-label="'+title(x.day)+'" aria-pressed="'+(x.day===day)+'"><span>'+dayName[i]+'</span>'+Number(x.day.slice(-2))+'</button>').join('');
  const subject=teacher?'<div class="row"><h2>'+esc(teacher)+'</h2>'+button('mine','Моя группа','link')+'</div>':'';
@@ -75,7 +75,7 @@ async function render(){
  if(tab==='search'){
  main.innerHTML='<h1>Поиск</h1><p class="muted">'+catalog.groups.length+' групп · '+catalog.teachers.length+' преподавателей</p><div class="stack">'+button('pick',icon('calendar')+'Расписание группы'+icon('next'),'listbutton')+button('staff',icon('user')+'Найти преподавателя'+icon('next'),'listbutton')+button('examPick',icon('exam')+'Экзамены по группам'+icon('next'),'listbutton')+'</div>';return}
  if(tab==='note'){main.innerHTML=notes();return}
- if(!group&&!teacher&&!examGroup){main.innerHTML=hero('ВолгГТУ','Твоя неделя','Пары и экзамены по группам')+'<div class="stack">'+button('pick','Выбрать группу','primary')+button('staff','Найти преподавателя')+'</div>';return}
+ if(tab==='calendar'&&!group&&!teacher){main.innerHTML=hero('ВолгГТУ','Твоя неделя','Пары и экзамены по группам')+'<div class="stack">'+button('pick','Выбрать группу','primary')+button('staff','Найти преподавателя')+'</div>';return}
  main.innerHTML='<div class="empty" role="status">Загружаю…</div>';
  try{
  if(tab==='exam'){
@@ -122,4 +122,17 @@ async function boot(){
  }catch(err){main.innerHTML=blank('calendar','Ошибка загрузки','<a class="btn" href="/">Повторить</a>')}
 }
 boot();
-setInterval(()=>{if(tab==='calendar'&&!dlg.open&&days.some(d=>d.day===day)&&main.querySelector('.days'))schedule()},60000);
+async function tick(){
+ if(!catalog||dlg.open||document.hidden)return;
+ const local=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
+ if(local!==catalog.today){
+   try{
+     const fresh=await api('/api/catalog');
+     if(day===catalog.today)day=fresh.today;
+     catalog=fresh;
+     if(tab==='calendar')await render();
+   }catch{}
+ }else if(tab==='calendar'&&main.querySelector('.days'))schedule()
+}
+setInterval(tick,60000);
+document.addEventListener('visibilitychange',tick);
