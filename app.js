@@ -125,11 +125,6 @@ document.addEventListener('click',async e=>{
  const a=el.dataset.do;
  try{
  if(a==='themes')return themes();
- if(a.startsWith('palette:')){
-   palette=a.slice(8);theme();
-   try{localStorage.setItem('vstu.theme',palette)}catch{}
-   dlg.close();return
- }
  if(a.startsWith('delete:'))return confirmDelete(Number(a.slice(7)));
  if(a==='delete-confirm'&&pendingDelete){
    el.disabled=true;
@@ -176,28 +171,149 @@ const palettes={
  peach:['Персик',0,'fff4ed','ffffff','a33e19','ffb088'],
  sand:['Кофе',0,'faf5ed','fffefa','765032','dfbb91']
 };
-let palette='auto';
-try{const saved=localStorage.getItem('vstu.theme');if(Object.hasOwn(palettes,saved))palette=saved}catch{}
-function themes(){
- $('#modalTitle').textContent='Цветовая тема';
- $('#body').innerHTML='<p class="muted">Выбор сохранится на этом устройстве.</p><div class="palettegrid">'+Object.entries(palettes).map(([id,[label,d,bg,paper,accent,bright]])=>
- '<button data-do="palette:'+id+'" class="sample" aria-pressed="'+(palette===id)+'"><span class="preview" style="background:#'+bg+';color:#'+(d?bright:accent)+'"><i style="background:#'+accent+'"></i><i style="background:#'+bright+'"></i>'+(palette===id?icon('check',22):'')+'</span><span>'+label+'</span></button>').join('')+'</div>';
- dlg.showModal();dlg.scrollTop=0
+// Previously saved palettes remain editable starting colors.
+const fields={bg:'Фон',paper:'Карточки',accent:'Кнопки',bright:'Акценты',ink:'Текст'};
+const colorOK=x=>typeof x==='string'&&/^#[a-f\d]{6}$/i.test(x);
+const validTheme=t=>t&&Object.keys(fields).every(k=>colorOK(t[k]));
+const colorKey='vstu.colors.'+(tg?.initDataUnsafe?.user?.id||'guest');
+const systemDark=()=>tg?.colorScheme==='dark'||(!auth&&matchMedia('(prefers-color-scheme: dark)').matches);
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const hex=values=>'#'+values.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
+function luminance(c){
+ const [r,g,b]=rgb(c).map(n=>n/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ return .2126*r+.7152*g+.0722*b
+}
+function contrast(a,b){
+ const x=luminance(a),y=luminance(b);
+ return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)
+}
+const legible=c=>luminance(c)>.179?'#000000':'#ffffff';
+function mix(a,b,x){
+ const dest=rgb(b);
+ return hex(rgb(a).map((v,i)=>v+(dest[i]-v)*x))
+}
+function readable(color,bg){
+ const target=legible(bg);
+ for(let i=0;i<20;i++){
+  const c=mix(color,target,i/20);
+  if(contrast(c,bg)>=4.5)return c
+ }
+ return target
+}
+function defaults(){
+ return systemDark()?{bg:'#0e181f',paper:'#17262f',accent:'#116e65',bright:'#8de5d3',ink:'#f2f8f8'}:
+ {bg:'#f3f7f7',paper:'#ffffff',accent:'#106f67',bright:'#076c63',ink:'#122b36'}
+}
+function loadColors(){
+ try{
+  const value=localStorage.getItem(colorKey);
+  if(value!==null){
+   const t=JSON.parse(value);
+   return validTheme(t)?t:null
+  }
+  const id=localStorage.getItem('vstu.theme');
+  if(id&&id!=='auto'&&Object.hasOwn(palettes,id)){
+   const [,dark,bg,paper,accent,bright]=palettes[id];
+   return {bg:'#'+bg,paper:'#'+paper,accent:'#'+accent,bright:'#'+bright,ink:dark?'#faf8fa':'#19202c'}
+  }
+ }catch{}
+ return null
+}
+let savedColors=loadColors();
+function paint(node,c){
+ const dark=luminance(c.bg)<.179;
+ node.classList.toggle('dark',dark);
+ node.classList.add('custom');
+ const values={...c,nav:c.paper,onAccent:legible(c.accent),blue:readable(c.bright,c.paper),
+  muted:mix(c.ink,c.bg,.25),line:mix(c.paper,c.ink,.15),wash:mix(c.paper,c.bright,.13)};
+ values.blue=readable(values.blue,values.wash);
+ for(const key of [...Object.keys(fields),'nav','onAccent','blue','muted','line','wash'])node.style.setProperty('--'+key,values[key])
 }
 function theme(){
  const root=document.documentElement;
- const [,d,bg,paper,accent,bright]=palettes[palette];
- const auto=palette==='auto',dark=auto?(tg?.colorScheme==='dark'||(!auth&&matchMedia('(prefers-color-scheme: dark)').matches)):!!d;
- root.classList.toggle('dark',dark);root.classList.toggle('custom',!auto);
- const values={bg,paper,accent,bright,blue:dark?bright:accent,nav:paper,ink:dark?'faf8fa':'19202c',muted:dark?'c1bec8':'556070'};
- for(const [key,val] of Object.entries(values)){
-   if(auto)root.style.removeProperty('--'+key);
-   else root.style.setProperty('--'+key,'#'+val)
- }
- const color=auto?(dark?'#0e181f':'#f3f7f7'):'#'+bg;
- $('meta[name="theme-color"]').content=color;
- try{if(tg?.isVersionAtLeast?.('6.9'))tg.setHeaderColor(color);if(tg?.isVersionAtLeast?.('6.1'))tg.setBackgroundColor(color)}catch{}
+ const colors=savedColors||defaults();
+ paint(root,colors);
+ $('meta[name="theme-color"]').content=colors.bg;
+ try{if(tg?.isVersionAtLeast?.('6.9'))tg.setHeaderColor(colors.bg);if(tg?.isVersionAtLeast?.('6.1'))tg.setBackgroundColor(colors.bg)}catch{}
 }
+function hsv(c){
+ const [r,g,b]=rgb(c).map(v=>v/255),v=Math.max(r,g,b),delta=v-Math.min(r,g,b);
+ const h=!delta?0:v===r?(g-b)/delta:v===g?(b-r)/delta+2:(r-g)/delta+4;
+ return [(h*60+360)%360,v?delta/v:0,v]
+}
+function fromHSV(h,s,v){
+ return hex([5,3,1].map(n=>{
+   const k=(n+h/60)%6;
+   return 255*v*(1-s*Math.max(0,Math.min(k,4-k,1)))
+ }))
+}
+function themes(){
+ let draft={...(savedColors||defaults())},key='accent',h,s,v,auto=!savedColors;
+ $('#modalTitle').textContent='Своя тема';
+ const body=$('#body');
+ body.innerHTML='<div class="studio">'+
+ '<div id="demo"><div class="demoDay"><strong>Пн</strong>14</div><div class="demoCard"><b>Расписание</b><span>10:10 – 11:40</span></div>'+art+'</div>'+
+ '<div class="parts">'+Object.entries(fields).map(([k,label])=>'<button type="button" data-part="'+k+'"><i></i>'+label+'</button>').join('')+'</div>'+
+ '<div id="tone" tabindex="0" role="group" aria-label="Насыщенность и яркость. Управление стрелками"><i></i></div>'+
+ '<input id="hue" type="range" min="0" max="360" step="1" aria-label="Оттенок">'+
+ '<div class="hexrow"><label for="code">HEX</label><input id="code" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Код цвета HEX"><button id="resetColors">Как в Telegram</button></div>'+
+ '<p class="hint" id="feedback" aria-live="polite"></p>'+
+ '<div class="saveRow"><button data-do="close">Отмена</button><button id="applyColors" class="primary">Сохранить</button></div></div>';
+ const tone=$('#tone'),hue=$('#hue'),code=$('#code'),save=$('#applyColors'),hint=$('#feedback');
+ const buttons=[...body.querySelectorAll('[data-part]')];
+ function update(typing=false){
+  paint($('#demo'),draft);
+  for(const btn of buttons){
+   btn.setAttribute('aria-pressed',String(btn.dataset.part===key));
+   btn.firstElementChild.style.background=draft[btn.dataset.part]
+  }
+  tone.style.backgroundColor='hsl('+h+' 100% 50%)';
+  tone.firstElementChild.style.left=(s*100)+'%';
+  tone.firstElementChild.style.top=((1-v)*100)+'%';
+  hue.value=String(Math.round(h));
+  if(!typing)code.value=draft[key].toUpperCase();
+  code.style.setProperty('--chip',draft[key]);
+  const low=Math.min(contrast(draft.ink,draft.bg),contrast(draft.ink,draft.paper))<3;
+  save.disabled=low;
+  hint.textContent=low?'Текст сливается с фоном или карточкой. Измени один из цветов.':auto?'Тема будет меняться вместе с Telegram.':'Сохранится на этом устройстве.';
+  hint.classList.toggle('problem',low)
+ }
+ function select(k){
+  key=k;[h,s,v]=hsv(draft[k]);update()
+ }
+ function change(){
+  auto=false;draft[key]=fromHSV(h,s,v);update()
+ }
+ for(const btn of buttons)btn.onclick=()=>select(btn.dataset.part);
+ hue.oninput=()=>{h=Number(hue.value);change()};
+ function point(e){
+  const box=tone.getBoundingClientRect(),clamp=x=>Math.min(1,Math.max(0,x));
+  s=clamp((e.clientX-box.left)/box.width);v=1-clamp((e.clientY-box.top)/box.height);change()
+ }
+ tone.onpointerdown=e=>{tone.setPointerCapture(e.pointerId);point(e)};
+ tone.onpointermove=e=>{if(tone.hasPointerCapture(e.pointerId))point(e)};
+ tone.onkeydown=e=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+  e.preventDefault();
+  s=Math.min(1,Math.max(0,s+(e.key==='ArrowLeft'?-.01:e.key==='ArrowRight'?.01:0)));
+  v=Math.min(1,Math.max(0,v+(e.key==='ArrowDown'?-.01:e.key==='ArrowUp'?.01:0)));change()
+ };
+ code.onfocus=()=>code.select();
+ code.oninput=()=>{
+  const c='#'+code.value.replace(/^#/,'').trim();
+  if(!colorOK(c)){save.disabled=true;hint.textContent='Введи шесть символов, например #FF439C.';return}
+  auto=false;draft[key]=c;[h,s,v]=hsv(c);update(true)
+ };
+ $('#resetColors').onclick=()=>{draft=defaults();auto=true;select(key)};
+ save.onclick=()=>{
+  const value=auto?null:draft;
+  try{localStorage.setItem(colorKey,JSON.stringify(value))}
+  catch{hint.textContent='Хранилище недоступно. Разреши сохранение данных.';return}
+  savedColors=value;theme();dlg.close();toast(auto?'Включена тема Telegram':'Тема сохранена')
+ };
+ select(key);dlg.showModal();dlg.scrollTop=0
+}
+
 
 theme();tg?.onEvent('themeChanged',theme);tg?.ready();tg?.expand();
 async function boot(){

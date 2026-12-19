@@ -94,12 +94,6 @@ nav button.on{border-radius:14px}
 .tools{display:flex;align-items:center;gap:7px;min-width:0}
 .tools #pick{max-width:min(40vw,235px);min-width:0;padding:9px 10px}
 #palette{width:42px;padding:0;flex:none;color:var(--blue);border:1px solid var(--line)}
-.palettegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.sample{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:7px;padding:7px 7px 10px;font-size:13px;border:2px solid var(--line)}
-.sample[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
-.preview{display:flex;align-items:center;padding:11px 12px;border-radius:9px;height:48px}
-.preview i{width:25px;height:25px;border-radius:50%;border:1px solid #ffffff44}
-.preview i+i{margin-left:-6px}.preview svg{margin-left:auto}
 :root.custom{--line:color-mix(in srgb,var(--ink) 14%,var(--paper));--wash:color-mix(in srgb,var(--blue) 14%,var(--paper))}
 .custom .brand rect{fill:var(--accent)}.custom .brand path:nth-of-type(2){fill:var(--bright)}
 .custom .hero{background:linear-gradient(115deg,color-mix(in srgb,var(--accent) 25%,#101018),color-mix(in srgb,var(--accent) 75%,#111))}
@@ -115,3 +109,32 @@ nav button.on{border-radius:14px}
 .remove{padding:9px;font-size:13px;gap:5px;margin-left:auto}
 .confirm button{flex:1}.excerpt{white-space:pre-wrap;max-height:30vh;overflow:auto}
 @media(max-width:360px){.brand{font-size:15px;gap:5px}.brand svg{width:30px}.tools #pick{max-width:35vw}.tools{gap:4px}.taskbuttons{flex-wrap:wrap}}
+
+.custom .days button.sel,.custom .days .sel span,.custom .primary,.demoDay{color:var(--onAccent)}
+.custom .days .sel:after{background:var(--onAccent)}
+.custom .hero{background:linear-gradient(112deg,color-mix(in srgb,var(--accent) 25%,#101018),color-mix(in srgb,var(--accent) 52%,#111))}
+.studio{display:grid;gap:12px;margin-top:12px}
+#demo{display:flex;align-items:center;gap:10px;padding:12px;border-radius:17px;background:var(--bg);color:var(--ink);border:1px solid var(--line);position:relative;overflow:hidden}
+#demo .art{position:absolute;width:29%;right:0;bottom:0}
+.demoDay,.demoCard{display:grid;gap:2px;border-radius:12px;padding:9px 13px;z-index:1}
+.demoDay{background:var(--accent);text-align:center;font-size:17px;font-weight:700}
+.demoDay strong{font-size:12px}
+.demoCard{background:var(--paper);font-size:15px}
+.demoCard span{font-size:12px;color:var(--blue)}
+.parts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.parts button{font-size:clamp(10px,2.9vw,13px);padding:7px 0;flex-direction:column;gap:6px;min-width:0;background:transparent;color:var(--ink);border:1px solid transparent}
+.parts button[aria-pressed=true]{background:var(--wash);color:var(--blue);border-color:currentColor}
+.parts i{width:26px;height:26px;border-radius:50%;box-shadow:0 0 0 1px #80808075,inset 0 0 0 1px #ffffff38}
+#tone{height:clamp(105px,19dvh,180px);position:relative;border-radius:15px;background-image:linear-gradient(transparent,#000),linear-gradient(to right,#fff,transparent);cursor:crosshair;touch-action:none;user-select:none;outline-offset:3px}
+#tone i{position:absolute;transform:translate(-50%,-50%);border-radius:100%;border:3px solid white;width:21px;height:21px;box-shadow:0 0 0 1px #0005,0 1px 5px #0005;pointer-events:none}
+#hue{appearance:none;-webkit-appearance:none;height:34px;padding:0;border:0;border-radius:15px;background:linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red) center/100% 14px no-repeat;cursor:pointer;touch-action:none}
+#hue::-webkit-slider-thumb{appearance:none;width:24px;height:24px;background:transparent;border:4px solid white;box-shadow:0 1px 5px #0007;border-radius:50%}
+#hue::-moz-range-thumb{width:18px;height:18px;background:transparent;border:4px solid white;border-radius:50%}
+.hexrow,.saveRow{display:flex;align-items:center;gap:8px}
+.hexrow label{font-size:12px;font-weight:700;color:var(--muted)}
+#code{background:radial-gradient(circle at 20px 50%,var(--chip) 8px,#8888 9px,transparent 10px),var(--paper);padding:10px 6px 10px 37px;max-width:139px;font:16px monospace}
+#resetColors{margin-left:auto;background:transparent;padding:0 3px;color:var(--blue);font-size:13px}
+.hint{font-size:13px;color:var(--muted)}.hint.problem{color:var(--amber)}
+.saveRow button{flex:1;min-height:45px}.saveRow .primary{flex:1.55}
+@media(max-height:700px){.studio{gap:7px}#demo{padding:7px}#tone{height:100px}}
+
