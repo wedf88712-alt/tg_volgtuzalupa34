@@ -190,3 +190,26 @@ nav button.on{border-radius:14px}
 @media(max-height:680px){#roulette{padding-top:8px}.wheelFrame{margin:16px auto 10px;width:min(67%,27dvh)}#wheelTitle{margin:2px 0 8px}#wheelStatus{min-height:36px}.wheelHint{display:none}}
 @media(min-width:730px){#roulette{margin:auto;border-radius:24px}}
 #wheelAdvice{margin:0 0 12px;color:var(--ink);font-size:14px;line-height:1.4;text-wrap:balance}
+
+.editorTabs{display:flex;padding:4px;gap:4px;border-radius:14px;background:var(--paper)}
+.editorTabs button{flex:1;min-height:36px;border-radius:10px;padding:6px;color:var(--muted)}
+.editorTabs button[aria-pressed=true],#wheelColors{color:var(--blue);background:var(--wash)}
+#wheelColors{margin-left:auto;min-height:40px;padding:7px 15px}
+.editingWheel :is(#demo,.photoBar,#photoCrop,#photoInfo){display:none!important}
+.editingWheel .parts{grid-template-columns:repeat(4,minmax(0,1fr))}
+#wheelDemo{display:flex;align-items:center;justify-content:center;gap:7%;padding:16px 8px 8px;background:var(--paper);border-radius:16px}
+#wheelDemo .wheelFrame{margin:0;width:min(48%,21dvh,162px)}
+#wheelDemo .wheelFrame i{width:16px;height:20px;top:-7px}
+#wheelDemo .wheelScores{flex-direction:column;width:37%}
+#wheelDemo .wheelScores div{width:100%;padding:8px 12px}
+#wheelLaunch{background:var(--wheel-rim)}
+#wheelLaunch i,.wheelFrame i{background:var(--wheel-arrow);box-shadow:none}
+.wheelFrame svg>circle,#wheelLaunch svg>circle{fill:var(--wheel-rim)}
+.wheelFrame svg>path,#wheelLaunch svg>path{fill:var(--wheel-on-rim)}
+.sectorYes path,.sectorNo path{stroke:var(--wheel-rim)}
+.sectorYes path{fill:var(--wheel-yes)}
+.sectorNo path{fill:var(--wheel-no)}
+.sectorYes :is(text,circle){fill:var(--wheel-on-yes)}
+.sectorNo :is(text,circle){fill:var(--wheel-on-no)}
+.wheelScores>div:first-child{background:var(--wheel-yes);color:var(--wheel-on-yes)}
+.wheelScores>div:last-child{background:var(--wheel-no);color:var(--wheel-on-no)}

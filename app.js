@@ -204,6 +204,15 @@ function defaults(){
  return systemDark()?{bg:'#0e181f',paper:'#17262f',accent:'#116e65',bright:'#8de5d3',ink:'#f2f8f8'}:
  {bg:'#f3f7f7',paper:'#ffffff',accent:'#106f67',bright:'#076c63',ink:'#122b36'}
 }
+const wheelFields={yes:'Да',no:'Нет',rim:'Обод',arrow:'Стрелка'};
+const baseWheel={yes:'#74e6ce',no:'#c3afff',rim:'#192139',arrow:'#ffca66'};
+let wheelColors={...baseWheel};
+function paintWheel(node,colors){
+ for(const k of Object.keys(wheelFields)){
+  node.style.setProperty('--wheel-'+k,colors[k]);
+  node.style.setProperty('--wheel-on-'+k,legible(colors[k]))
+ }
+}
 let savedCover=null;
 function validCover(c){
  return c&&typeof c.src==='string'&&c.src.length<1800000&&
@@ -252,6 +261,7 @@ function loadColors(){
   if(value!==null){
    const t=JSON.parse(value);
    if(t?.version===2){
+    for(const k of Object.keys(wheelFields))if(colorOK(t.wheel?.[k]))wheelColors[k]=t.wheel[k];
     savedCover=validCover(t.cover)?t.cover:null;
     return validTheme(t.colors)?t.colors:null
    }
@@ -278,7 +288,7 @@ function paint(node,c){
 function theme(){
  const root=document.documentElement;
  const colors=savedColors||defaults();
- paint(root,colors);
+ paint(root,colors);paintWheel(root,wheelColors);
  coverStyle(root,savedCover);
  $('meta[name="theme-color"]').content=colors.bg;
  try{if(tg?.isVersionAtLeast?.('6.9'))tg.setHeaderColor(colors.bg);if(tg?.isVersionAtLeast?.('6.1'))tg.setBackgroundColor(colors.bg)}catch{}
@@ -294,17 +304,19 @@ function fromHSV(h,s,v){
    return 255*v*(1-s*Math.max(0,Math.min(k,4-k,1)))
  }))
 }
-function themes(){
- let draft={...(savedColors||defaults())},key='accent',h,s,v,auto=!savedColors;
+function themes(startWheel=false){
+ let draft={...(savedColors||defaults()),...wheelColors},key='accent',h,s,v,auto=!savedColors;
  $('#modalTitle').textContent='Своя тема';
  const body=$('#body');
  body.innerHTML='<div class="studio">'+
+ '<div class="editorTabs"><button id="themeGeneral">Интерфейс</button><button id="themeRoulette">Рулетка</button></div>'+
+ '<div id="wheelDemo" hidden><div class="wheelFrame">'+rouletteFace(false)+'<i></i></div><div class="wheelScores"><div>Да <b>1</b></div><div>Нет <b>0</b></div></div></div>'+
  '<div id="demo"><div class="demoDay"><strong>Пн</strong>14</div><div class="demoCard"><b>Расписание</b><span>10:10 – 11:40</span></div>'+art+'</div>'+
  '<input type="file" id="photoFile" accept="image/*" hidden aria-label="Фото для расписания">'+
  '<div class="photoBar"><button id="choosePhoto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg><span></span></button><button id="removePhoto" hidden>Убрать фото</button></div>'+
  '<label id="photoCrop" hidden>Положение фото<input type="range" min="0" max="100" step="1" value="50" aria-label="Положение фото"></label>'+
  '<p id="photoInfo" role="status">Фото останется на этом устройстве · до 20 МБ</p>'+
- '<div class="parts">'+Object.entries(fields).map(([k,label])=>'<button type="button" data-part="'+k+'"><i></i>'+label+'</button>').join('')+'</div>'+
+ '<div class="parts">'+Object.entries({...fields,...wheelFields}).map(([k,label])=>'<button type="button" data-part="'+k+'"><i></i>'+label+'</button>').join('')+'</div>'+
  '<div id="tone" tabindex="0" role="group" aria-label="Насыщенность и яркость. Управление стрелками"><i></i></div>'+
  '<input id="hue" type="range" min="0" max="360" step="1" aria-label="Оттенок">'+
  '<div class="hexrow"><label for="code">HEX</label><input id="code" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Код цвета HEX"><button id="resetColors">Как в Telegram</button></div>'+
@@ -345,8 +357,16 @@ function themes(){
  preview();
  const buttons=[...body.querySelectorAll('[data-part]')];
  function update(typing=false){
+  const wheel=Object.hasOwn(wheelFields,key);
+  $('#themeGeneral').setAttribute('aria-pressed',String(!wheel));
+  $('#themeRoulette').setAttribute('aria-pressed',String(wheel));
+  $('#resetColors').textContent=wheel?'Сбросить цвета':'Как в Telegram';
+  body.querySelector('.studio').classList.toggle('editingWheel',wheel);
+  $('#wheelDemo').hidden=!wheel;
+  paintWheel($('#wheelDemo'),draft);
   paint($('#demo'),draft);
   for(const btn of buttons){
+   btn.hidden=Object.hasOwn(wheelFields,btn.dataset.part)!==wheel;
    btn.setAttribute('aria-pressed',String(btn.dataset.part===key));
    btn.firstElementChild.style.background=draft[btn.dataset.part]
   }
@@ -358,14 +378,15 @@ function themes(){
   code.style.setProperty('--chip',draft[key]);
   const low=Math.min(contrast(draft.ink,draft.bg),contrast(draft.ink,draft.paper))<3;
   save.disabled=low||processing;
-  hint.textContent=low?'Текст сливается с фоном или карточкой. Измени один из цветов.':auto?'Тема будет меняться вместе с Telegram.':'Сохранится на этом устройстве.';
+  hint.textContent=low?'Текст сливается с фоном или карточкой. Измени один из цветов.':wheel?'Цвета применятся к колесу, счёту и значку.':auto?'Тема будет меняться вместе с Telegram.':'Сохранится на этом устройстве.';
   hint.classList.toggle('problem',low)
  }
  function select(k){
   key=k;[h,s,v]=hsv(draft[k]);update()
  }
  function change(){
-  auto=false;draft[key]=fromHSV(h,s,v);update()
+  if(!Object.hasOwn(wheelFields,key))auto=false;
+  draft[key]=fromHSV(h,s,v);update()
  }
  for(const btn of buttons)btn.onclick=()=>select(btn.dataset.part);
  hue.oninput=()=>{h=Number(hue.value);change()};
@@ -385,18 +406,26 @@ function themes(){
  code.oninput=()=>{
   const c='#'+code.value.replace(/^#/,'').trim();
   if(!colorOK(c)){save.disabled=true;hint.textContent='Введи шесть символов, например #FF439C.';return}
-  auto=false;draft[key]=c;[h,s,v]=hsv(c);update(true)
+  if(!Object.hasOwn(wheelFields,key))auto=false;
+  draft[key]=c;[h,s,v]=hsv(c);update(true)
  };
- $('#resetColors').onclick=()=>{draft=defaults();auto=true;select(key)};
+ $('#themeRoulette').onclick=()=>select('yes');
+ $('#themeGeneral').onclick=()=>select('accent');
+ $('#resetColors').onclick=()=>{
+  if(Object.hasOwn(wheelFields,key))Object.assign(draft,baseWheel);
+  else{Object.assign(draft,defaults());auto=true}
+  select(key)
+ };
  save.onclick=()=>{
   if(processing)return;
-  const value=auto?null:draft;
-  try{localStorage.setItem(colorKey,JSON.stringify({version:2,colors:value,cover}))}
+  const subset=keys=>Object.fromEntries(Object.keys(keys).map(k=>[k,draft[k]]));
+  const value=auto?null:subset(fields),wheel=subset(wheelFields);
+  try{localStorage.setItem(colorKey,JSON.stringify({version:2,colors:value,cover,wheel}))}
   catch{hint.textContent='Не удалось сохранить. Проверь свободное место и доступ к хранилищу.';return}
-  savedCover=cover;savedColors=value;theme();dlg.close();toast('Оформление сохранено')
+  wheelColors=wheel;savedCover=cover;savedColors=value;theme();dlg.close();toast('Оформление сохранено')
  };
  dlg.addEventListener('close',()=>{if(file.isConnected)body.replaceChildren()},{once:true});
- select(key);dlg.showModal();dlg.scrollTop=0
+ select(startWheel?'yes':key);dlg.showModal();dlg.scrollTop=0
 }
 
 
@@ -435,7 +464,7 @@ function rouletteTurn(angle,byte){
 }
 function rouletteFace(compact){
  const sectors=Array.from({length:8},(_,i)=>
-  '<g transform="rotate('+45*i+' 140 140)">'+
+  '<g class="'+(i%2?'sectorNo':'sectorYes')+'" transform="rotate('+45*i+' 140 140)">'+
   '<path d="M140 140 L91.02 21.74 A128 128 0 0 1 188.98 21.74Z" fill="'+(i%2?'#c3afff':'#74e6ce')+'" stroke="#192139" stroke-width="'+(compact?6:1.6)+'"/>'+
   (compact?'':'<circle cx="140" cy="21" r="2.6" fill="#192139"/><text x="140" y="61" fill="#17203a" font-size="21" font-weight="800" text-anchor="middle">'+(i%2?'Нет':'Да')+'</text>')+
   '</g>').join('');
@@ -456,7 +485,7 @@ function installRoulette(){
  launch.innerHTML=rouletteFace(true)+'<i></i>';
  const game=document.createElement('dialog');
  game.id='roulette';game.setAttribute('aria-labelledby','wheelTitle');
- game.innerHTML='<div class="row"><span class="odds">50 / 50</span><button class="square" aria-label="Закрыть рулетку" id="wheelClose">×</button></div>'+
+ game.innerHTML='<div class="row"><span class="odds">50 / 50</span><button id="wheelColors">Цвета</button><button class="square" aria-label="Закрыть рулетку" id="wheelClose">×</button></div>'+
   '<h2 id="wheelTitle">Идти на пары сегодня?</h2>'+
   '<div class="wheelModes" role="group" aria-label="До скольких побед играть">'+[1,3,5].map(n=>'<button data-wins="'+n+'">До '+n+'</button>').join('')+'</div>'+
   '<p id="wheelRule"></p>'+
@@ -508,6 +537,7 @@ function installRoulette(){
   if(ignoreClick&&e.detail!==0){ignoreClick=false;return}
   game.showModal();game.scrollTop=0
  };
+ $('#wheelColors').onclick=()=>themes(true);
  $('#wheelClose').onclick=()=>game.close();
  window.addEventListener('resize',layout);
  if(window.ResizeObserver)new ResizeObserver(layout).observe($('#nav'));
