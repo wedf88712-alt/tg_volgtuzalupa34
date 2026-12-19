@@ -515,8 +515,8 @@ function installRoulette(){
  const finished=()=>score.includes(target);
  function draw(){
   const advice=$('#wheelAdvice');
-  advice.hidden=score[1]!==target;
-  advice.textContent=advice.hidden?'':'Проёбывать, конечно, хорошо, но надо учиться.';
+  advice.hidden=!finished();
+  advice.textContent=advice.hidden?'':score[0]===target?'Ещё успеешь проебать пары, а сейчас иди.':'Проёбывать, конечно, хорошо, но надо учиться.';
   points.forEach((p,i)=>{p.textContent=score[i];p.parentElement.classList.toggle('winner',score[i]===target)});
   for(const btn of modes){
    btn.disabled=spinning;
@@ -552,5 +552,6 @@ function installRoulette(){
  draw()
 }
 installRoulette();
+
 
 
