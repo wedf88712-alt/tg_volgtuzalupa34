@@ -189,3 +189,4 @@ nav button.on{border-radius:14px}
 #wheelReset{height:48px;width:48px;border:1px solid var(--line)}
 @media(max-height:680px){#roulette{padding-top:8px}.wheelFrame{margin:16px auto 10px;width:min(67%,27dvh)}#wheelTitle{margin:2px 0 8px}#wheelStatus{min-height:36px}.wheelHint{display:none}}
 @media(min-width:730px){#roulette{margin:auto;border-radius:24px}}
+#wheelAdvice{margin:0 0 12px;color:var(--ink);font-size:14px;line-height:1.4;text-wrap:balance}

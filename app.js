@@ -463,7 +463,7 @@ function installRoulette(){
   '<div class="wheelFrame"><div id="wheelRotor">'+rouletteFace(false)+'</div><i></i></div>'+
   '<div class="wheelScores"><div>Да <b>0</b></div><div>Нет <b>0</b></div></div>'+
   '<div id="wheelStatus" role="status" aria-live="polite">Крути колесо</div>'+
-  '<div class="wheelButtons"><button id="wheelReset" aria-label="Сбросить счёт" title="Сбросить счёт"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button><button class="primary" id="wheelSpin">Крутить</button></div>'+
+  '<p id="wheelAdvice" role="status" hidden></p><div class="wheelButtons"><button id="wheelReset" aria-label="Сбросить счёт" title="Сбросить счёт"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button><button class="primary" id="wheelSpin">Крутить</button></div>'+
   '<p class="wheelHint">Кнопку рулетки можно перетащить в любое место.</p>';
  document.body.append(launch,game);
  const modes=[...game.querySelectorAll('[data-wins]')],points=[...game.querySelectorAll('.wheelScores b')];
@@ -514,6 +514,9 @@ function installRoulette(){
  tg?.onEvent('viewportChanged',layout);layout();
  const finished=()=>score.includes(target);
  function draw(){
+  const advice=$('#wheelAdvice');
+  advice.hidden=score[1]!==target;
+  advice.textContent=advice.hidden?'':'Проёбывать, конечно, хорошо, но надо учиться.';
   points.forEach((p,i)=>{p.textContent=score[i];p.parentElement.classList.toggle('winner',score[i]===target)});
   for(const btn of modes){
    btn.disabled=spinning;
@@ -549,4 +552,5 @@ function installRoulette(){
  draw()
 }
 installRoulette();
+
 
