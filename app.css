@@ -164,3 +164,28 @@ nav button.on{border-radius:14px}
 .brand{gap:7px}
 .brand .wordmark{width:clamp(46px,15vw,66px);height:auto;color:var(--ink);filter:drop-shadow(0 0 .28px currentColor)}
 @media(max-width:360px){.brand{gap:4px}.tools #pick{max-width:31vw}}
+#wheelLaunch{position:fixed;z-index:6;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab;width:48px;height:48px;min-height:0;border-radius:50%;border:2px solid var(--paper);padding:2px;background:#192139;box-shadow:0 3px 13px #0004,0 0 0 1px var(--line);overflow:visible}
+#wheelLaunch.moving{cursor:grabbing;transform:scale(1.09)}
+#wheelLaunch>*{pointer-events:none}
+#wheelLaunch svg,.wheelFrame svg{height:100%;width:100%}
+#wheelLaunch i,.wheelFrame i{position:absolute;background:#ffca66;top:-3px;left:50%;width:12px;height:13px;border-radius:4px;clip-path:polygon(0 0,100% 0,50% 100%);transform:translateX(-50%)}
+#roulette{width:min(100%,410px);text-align:center;max-height:94dvh;padding:14px 20px max(16px,env(safe-area-inset-bottom))}
+#roulette .odds{font-size:13px;letter-spacing:1px;font-weight:800;color:var(--blue);background:var(--wash);padding:6px 12px;border-radius:20px}
+#wheelTitle{font-size:clamp(20px,5vw,24px);letter-spacing:-.6px;margin:6px 0 15px}
+.wheelModes,.wheelScores,.wheelButtons{display:flex;gap:8px;align-items:center}
+.wheelModes{padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+.wheelModes button{flex:1;background:transparent;color:var(--muted);min-height:36px;padding:7px 4px;border-radius:12px}
+.wheelModes button[aria-pressed=true]{background:var(--wash);color:var(--blue)}
+#wheelRule,.wheelHint{font-size:12px;color:var(--muted);margin:9px 0 0}
+.wheelFrame{position:relative;width:min(78%,32dvh,260px);aspect-ratio:1;margin:24px auto 16px;filter:drop-shadow(0 6px 11px #10172b28)}
+#wheelRotor{position:absolute;inset:0}
+.wheelFrame i{top:-11px;width:25px;height:32px;border-radius:6px;box-shadow:inset 0 3px 0 #ffe4a8}
+.wheelScores>div{flex:1;display:flex;align-items:center;justify-content:space-between;font-size:16px;font-weight:700;color:#17203a;background:#74e6ce;padding:9px 16px;border-radius:15px}
+.wheelScores>div+div{background:#c3afff}
+.wheelScores b{font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}
+.wheelScores .winner{outline:2px solid var(--ink);outline-offset:2px}
+#wheelStatus{font-size:17px;font-weight:700;min-height:46px;display:grid;place-items:center}
+#wheelSpin{flex:1;min-height:48px;font-size:16px}
+#wheelReset{height:48px;width:48px;border:1px solid var(--line)}
+@media(max-height:680px){#roulette{padding-top:8px}.wheelFrame{margin:16px auto 10px;width:min(67%,27dvh)}#wheelTitle{margin:2px 0 8px}#wheelStatus{min-height:36px}.wheelHint{display:none}}
+@media(min-width:730px){#roulette{margin:auto;border-radius:24px}}

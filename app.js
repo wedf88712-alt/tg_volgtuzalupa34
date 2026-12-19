@@ -426,3 +426,127 @@ async function tick(){
 }
 setInterval(tick,60000);
 document.addEventListener('visibilitychange',tick);
+
+// Eight equal sectors, with a fixed pointer at twelve o'clock.
+function rouletteTurn(angle,byte){
+ const sector=byte%8;
+ const destination=(360-sector*45)%360;
+ return {angle:angle+1440+(destination-angle%360+360)%360,side:sector%2}
+}
+function rouletteFace(compact){
+ const sectors=Array.from({length:8},(_,i)=>
+  '<g transform="rotate('+45*i+' 140 140)">'+
+  '<path d="M140 140 L91.02 21.74 A128 128 0 0 1 188.98 21.74Z" fill="'+(i%2?'#c3afff':'#74e6ce')+'" stroke="#192139" stroke-width="'+(compact?6:1.6)+'"/>'+
+  (compact?'':'<circle cx="140" cy="21" r="2.6" fill="#192139"/><text x="140" y="61" fill="#17203a" font-size="21" font-weight="800" text-anchor="middle">'+(i%2?'Нет':'Да')+'</text>')+
+  '</g>').join('');
+ return '<svg viewBox="0 0 280 280" aria-hidden="true"><circle cx="140" cy="140" r="139" fill="#192139"/>'+sectors+
+ '<circle cx="140" cy="140" r="33" fill="#192139"/><path d="M140 118Q143 137 162 140Q143 143 140 162Q137 143 118 140Q137 137 140 118" fill="#fff3cd"/></svg>'
+}
+function installRoulette(){
+ const key=colorKey+'.roulette';
+ let place={x:1,y:.89},target=1,score=[0,0],angle=0,spinning=false,drag=null,ignoreClick=false;
+ try{
+  const data=JSON.parse(localStorage.getItem(key));
+  if(data&&[data.x,data.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))place=data
+ }catch{}
+ const launch=document.createElement('button');
+ launch.id='wheelLaunch';launch.title='Рулетка · перетащи, чтобы переместить';
+ launch.setAttribute('aria-label','Рулетка 50 на 50');
+ launch.setAttribute('aria-haspopup','dialog');
+ launch.innerHTML=rouletteFace(true)+'<i></i>';
+ const game=document.createElement('dialog');
+ game.id='roulette';game.setAttribute('aria-labelledby','wheelTitle');
+ game.innerHTML='<div class="row"><span class="odds">50 / 50</span><button class="square" aria-label="Закрыть рулетку" id="wheelClose">×</button></div>'+
+  '<h2 id="wheelTitle">Идти на пары сегодня?</h2>'+
+  '<div class="wheelModes" role="group" aria-label="До скольких побед играть">'+[1,3,5].map(n=>'<button data-wins="'+n+'">До '+n+'</button>').join('')+'</div>'+
+  '<p id="wheelRule"></p>'+
+  '<div class="wheelFrame"><div id="wheelRotor">'+rouletteFace(false)+'</div><i></i></div>'+
+  '<div class="wheelScores"><div>Да <b>0</b></div><div>Нет <b>0</b></div></div>'+
+  '<div id="wheelStatus" role="status" aria-live="polite">Крути колесо</div>'+
+  '<div class="wheelButtons"><button id="wheelReset" aria-label="Сбросить счёт" title="Сбросить счёт"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button><button class="primary" id="wheelSpin">Крутить</button></div>'+
+  '<p class="wheelHint">Кнопку рулетки можно перетащить в любое место.</p>';
+ document.body.append(launch,game);
+ const modes=[...game.querySelectorAll('[data-wins]')],points=[...game.querySelectorAll('.wheelScores b')];
+ const rotor=$('#wheelRotor'),status=$('#wheelStatus'),spin=$('#wheelSpin'),reset=$('#wheelReset');
+ function bounds(){
+  const nav=$('#nav').getBoundingClientRect();
+  const top=Math.max(9,Number(tg?.safeAreaInset?.top||0)+6);
+  return {top,w:Math.max(1,document.documentElement.clientWidth-launch.offsetWidth-16),
+   h:Math.max(1,Math.min(innerHeight,nav.top||innerHeight)-launch.offsetHeight-top-10)}
+ }
+ function layout(){
+  const {top,w,h}=bounds();
+  launch.style.left=Math.round(8+place.x*w)+'px';
+  launch.style.top=Math.round(top+place.y*h)+'px'
+ }
+ function remember(){try{localStorage.setItem(key,JSON.stringify(place))}catch{}}
+ const clamp=n=>Math.max(0,Math.min(1,n));
+ launch.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  ignoreClick=false;drag={id:e.pointerId,x:e.clientX,y:e.clientY,origin:place};
+  launch.setPointerCapture(e.pointerId)
+ };
+ launch.onpointermove=e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!ignoreClick&&Math.hypot(dx,dy)<6)return;
+  ignoreClick=true;launch.classList.add('moving');
+  const {w,h}=bounds();place={x:clamp(drag.origin.x+dx/w),y:clamp(drag.origin.y+dy/h)};layout()
+ };
+ function drop(e){
+  if(!drag||drag.id!==e.pointerId)return;
+  drag=null;launch.classList.remove('moving');if(ignoreClick)remember()
+ }
+ launch.onpointerup=launch.onpointercancel=launch.onlostpointercapture=drop;
+ launch.onkeydown=e=>{
+  const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if(!delta)return;
+  e.preventDefault();const {w,h}=bounds();
+  place={x:clamp(place.x+delta[0]*22/w),y:clamp(place.y+delta[1]*22/h)};layout();remember()
+ };
+ launch.onclick=e=>{
+  if(ignoreClick&&e.detail!==0){ignoreClick=false;return}
+  game.showModal();game.scrollTop=0
+ };
+ $('#wheelClose').onclick=()=>game.close();
+ window.addEventListener('resize',layout);
+ if(window.ResizeObserver)new ResizeObserver(layout).observe($('#nav'));
+ tg?.onEvent('viewportChanged',layout);layout();
+ const finished=()=>score.includes(target);
+ function draw(){
+  points.forEach((p,i)=>{p.textContent=score[i];p.parentElement.classList.toggle('winner',score[i]===target)});
+  for(const btn of modes){
+   btn.disabled=spinning;
+   btn.setAttribute('aria-pressed',String(Number(btn.dataset.wins)===target))
+  }
+  $('#wheelRule').textContent='Победит ответ, который выпадет '+target+(target===3?' раза':' раз');
+  spin.disabled=spinning;reset.disabled=spinning||!score.some(Boolean);
+  spin.textContent=spinning?'Крутится…':finished()?'Новая игра':'Крутить'
+ }
+ function restart(){
+  if(spinning)return;
+  score=[0,0];status.textContent='Крути колесо';draw()
+ }
+ reset.onclick=restart;
+ for(const btn of modes)btn.onclick=()=>{
+  const n=Number(btn.dataset.wins);if(!spinning&&n!==target){target=n;restart()}
+ };
+ spin.onclick=()=>{
+  if(spinning)return;
+  if(finished()){restart();return}
+  const turn=rouletteTurn(angle,crypto.getRandomValues(new Uint8Array(1))[0]);
+  angle=turn.angle;spinning=true;status.textContent='';draw();
+  const ms=matchMedia('(prefers-reduced-motion: reduce)').matches?0:2150;
+  rotor.style.transition='transform '+ms+'ms cubic-bezier(.16,.66,.15,1)';
+  rotor.style.transform='rotate('+angle+'deg)';
+  setTimeout(()=>{
+   score[turn.side]++;spinning=false;
+   const answer=turn.side?'Нет':'Да';
+   status.textContent=finished()?'Итог — '+answer+'!':'Выпало «'+answer+'»';
+   draw()
+  },ms)
+ };
+ draw()
+}
+installRoulette();
+
