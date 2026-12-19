@@ -75,6 +75,13 @@ def create_app(info, b):
 
         app.router.add_get(path, asset)
 
+    logo = (ROOT / "logo.png").read_bytes()
+
+    async def brand_logo(req):
+        return web.Response(body=logo, content_type="image/png")
+
+    app.router.add_get("/logo.png", brand_logo)
+
     def now():
         return datetime.now(b.TZ)
 

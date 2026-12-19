@@ -95,7 +95,6 @@ nav button.on{border-radius:14px}
 .tools #pick{max-width:min(40vw,235px);min-width:0;padding:9px 10px}
 #palette{width:42px;padding:0;flex:none;color:var(--blue);border:1px solid var(--line)}
 :root.custom{--line:color-mix(in srgb,var(--ink) 14%,var(--paper));--wash:color-mix(in srgb,var(--blue) 14%,var(--paper))}
-.custom .brand rect{fill:var(--accent)}.custom .brand path:nth-of-type(2){fill:var(--bright)}
 .custom .hero{background:linear-gradient(115deg,color-mix(in srgb,var(--accent) 25%,#101018),color-mix(in srgb,var(--accent) 75%,#111))}
 .custom .hero .kicker,.custom .hero p{color:#fff}.custom .dot{background:var(--bright)}
 .custom .art circle{fill:var(--bright)}.custom .art path:nth-of-type(1){fill:var(--accent)}
@@ -108,7 +107,7 @@ nav button.on{border-radius:14px}
 .dark .remove,.dark .danger{color:#ffabb7;background:#44212c}
 .remove{padding:9px;font-size:13px;gap:5px;margin-left:auto}
 .confirm button{flex:1}.excerpt{white-space:pre-wrap;max-height:30vh;overflow:auto}
-@media(max-width:360px){.brand{font-size:15px;gap:5px}.brand svg{width:30px}.tools #pick{max-width:35vw}.tools{gap:4px}.taskbuttons{flex-wrap:wrap}}
+@media(max-width:360px){.brand{font-size:15px;gap:5px}.tools #pick{max-width:35vw}.tools{gap:4px}.taskbuttons{flex-wrap:wrap}}
 
 .custom .days button.sel,.custom .days .sel span,.custom .primary,.demoDay{color:var(--onAccent)}
 .custom .days .sel:after{background:var(--onAccent)}
@@ -161,3 +160,7 @@ nav button.on{border-radius:14px}
 .studio{grid-template-columns:minmax(0,1fr)}
 .studio .saveRow{position:sticky;bottom:-1px;z-index:2;background:var(--bg);padding:6px 0}
 
+
+.brand{gap:7px}
+.brand .wordmark{width:clamp(46px,15vw,66px);height:auto;color:var(--ink);filter:drop-shadow(0 0 .28px currentColor)}
+@media(max-width:360px){.brand{gap:4px}.tools #pick{max-width:31vw}}

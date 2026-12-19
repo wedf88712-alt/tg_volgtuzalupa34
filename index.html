@@ -6,7 +6,12 @@
 <script src="https://telegram.org/js/telegram-web-app.js?65" defer></script><script defer src="/app.js"></script>
 </head><body>
 <div class="shell">
-<header><div class="brand"><svg viewBox="0 0 42 42" width="38" height="38" aria-hidden="true"><rect width="42" height="42" rx="13" fill="#12756e"/><path d="M7 12l12 5v15L7 26z" fill="#fff"/><path d="M22 17l13-5v14l-13 6z" fill="#92e5cf"/><path d="M13 10l8-3 8 3-8 4z" fill="#fff"/></svg><b>ВолгГТУ</b></div><div class="tools"><button id="palette" aria-label="Цветовая тема" title="Цветовая тема" data-do="themes"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 2a10 10 0 100 20c4 0-1-6 3-6h2c7 0 6-14-5-14Z"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></svg></button><button id="pick" data-do="pick">Выбрать группу</button></div></header>
+<header><div class="brand"><svg class="wordmark" viewBox="550 316 435 348" width="60" height="48" aria-hidden="true">
+<defs><mask id="brand-shape" maskUnits="userSpaceOnUse" x="550" y="316" width="435" height="348" mask-type="luminance">
+<image href="/logo.png" width="1536" height="1024"/>
+</mask></defs>
+<rect x="550" y="316" width="435" height="348" fill="currentColor" mask="url(#brand-shape)"/>
+</svg><b>ВолгГТУ</b></div><div class="tools"><button id="palette" aria-label="Цветовая тема" title="Цветовая тема" data-do="themes"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 2a10 10 0 100 20c4 0-1-6 3-6h2c7 0 6-14-5-14Z"/><circle cx="7" cy="12" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></svg></button><button id="pick" data-do="pick">Выбрать группу</button></div></header>
 <main id="main"><div class="empty" role="status">Загружаю расписание…</div></main>
 <nav id="nav" aria-label="Разделы"></nav>
 </div>
