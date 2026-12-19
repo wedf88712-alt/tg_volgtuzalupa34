@@ -204,11 +204,57 @@ function defaults(){
  return systemDark()?{bg:'#0e181f',paper:'#17262f',accent:'#116e65',bright:'#8de5d3',ink:'#f2f8f8'}:
  {bg:'#f3f7f7',paper:'#ffffff',accent:'#106f67',bright:'#076c63',ink:'#122b36'}
 }
+let savedCover=null;
+function validCover(c){
+ return c&&typeof c.src==='string'&&c.src.length<1800000&&
+  /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(c.src)&&
+  Number.isFinite(c.y)&&c.y>=0&&c.y<=100
+}
+function coverStyle(node,cover){
+ node.classList.toggle('hasCover',!!cover);
+ if(cover){
+  node.style.setProperty('--cover-image','url("'+cover.src+'")');
+  node.style.setProperty('--cover-y',cover.y+'%')
+ }else{
+  node.style.removeProperty('--cover-image');
+  node.style.removeProperty('--cover-y')
+ }
+}
+async function prepareCover(file){
+ if(!file.size||file.size>20*1024*1024)throw Error('Выбери фото размером до 20 МБ.');
+ if(!/^image\/(jpeg|png|webp|heic|heif|avif)$/i.test(file.type)&&
+   !(file.type===''&&/\.(jpe?g|png|webp|heic|heif|avif)$/i.test(file.name)))
+  throw Error('Выбери фотографию в формате JPG, PNG или WebP.');
+ const img=new Image(),url=URL.createObjectURL(file);
+ try{
+  img.src=url;
+  try{await img.decode()}catch{throw Error('Не удалось открыть фото. Попробуй JPG или PNG.')}
+  const w=img.naturalWidth,h=img.naturalHeight;
+  if(!w||!h||w*h>64000000)throw Error('Выбери снимок меньшего разрешения.');
+  const scale=Math.min(1,1440/w,1920/h,Math.sqrt(1500000/(w*h)));
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  const ctx=canvas.getContext('2d',{alpha:false});
+  ctx.fillStyle='#17181d';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(img,0,0,canvas.width,canvas.height);
+  for(const q of [.86,.7,.5]){
+   const cover={src:canvas.toDataURL('image/jpeg',q),y:50};
+   if(validCover(cover))return cover
+  }
+  throw Error('Фото слишком большое. Попробуй другой снимок.')
+ }finally{URL.revokeObjectURL(url)}
+}
+
+
 function loadColors(){
  try{
   const value=localStorage.getItem(colorKey);
   if(value!==null){
    const t=JSON.parse(value);
+   if(t?.version===2){
+    savedCover=validCover(t.cover)?t.cover:null;
+    return validTheme(t.colors)?t.colors:null
+   }
    return validTheme(t)?t:null
   }
   const id=localStorage.getItem('vstu.theme');
@@ -233,6 +279,7 @@ function theme(){
  const root=document.documentElement;
  const colors=savedColors||defaults();
  paint(root,colors);
+ coverStyle(root,savedCover);
  $('meta[name="theme-color"]').content=colors.bg;
  try{if(tg?.isVersionAtLeast?.('6.9'))tg.setHeaderColor(colors.bg);if(tg?.isVersionAtLeast?.('6.1'))tg.setBackgroundColor(colors.bg)}catch{}
 }
@@ -253,6 +300,10 @@ function themes(){
  const body=$('#body');
  body.innerHTML='<div class="studio">'+
  '<div id="demo"><div class="demoDay"><strong>Пн</strong>14</div><div class="demoCard"><b>Расписание</b><span>10:10 – 11:40</span></div>'+art+'</div>'+
+ '<input type="file" id="photoFile" accept="image/*" hidden aria-label="Фото для расписания">'+
+ '<div class="photoBar"><button id="choosePhoto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg><span></span></button><button id="removePhoto" hidden>Убрать фото</button></div>'+
+ '<label id="photoCrop" hidden>Положение фото<input type="range" min="0" max="100" step="1" value="50" aria-label="Положение фото"></label>'+
+ '<p id="photoInfo" role="status">Фото останется на этом устройстве · до 20 МБ</p>'+
  '<div class="parts">'+Object.entries(fields).map(([k,label])=>'<button type="button" data-part="'+k+'"><i></i>'+label+'</button>').join('')+'</div>'+
  '<div id="tone" tabindex="0" role="group" aria-label="Насыщенность и яркость. Управление стрелками"><i></i></div>'+
  '<input id="hue" type="range" min="0" max="360" step="1" aria-label="Оттенок">'+
@@ -260,6 +311,38 @@ function themes(){
  '<p class="hint" id="feedback" aria-live="polite"></p>'+
  '<div class="saveRow"><button data-do="close">Отмена</button><button id="applyColors" class="primary">Сохранить</button></div></div>';
  const tone=$('#tone'),hue=$('#hue'),code=$('#code'),save=$('#applyColors'),hint=$('#feedback');
+ let cover=savedCover,processing=false;
+ const file=$('#photoFile'),demo=$('#demo'),choose=$('#choosePhoto'),remove=$('#removePhoto'),
+  crop=$('#photoCrop'),position=$('#photoCrop input'),info=$('#photoInfo');
+ function preview(){
+  coverStyle(demo,cover);
+  choose.querySelector('span').textContent=cover?'Заменить фото':'Добавить фото';
+  remove.hidden=crop.hidden=!cover;
+  if(cover)position.value=cover.y
+ }
+ const photoInfo=info.textContent;
+ function message(text,error=false){
+  info.textContent=text;info.classList.toggle('problem',error)
+ }
+ choose.onclick=()=>file.click();
+ remove.onclick=()=>{cover=null;preview();message(photoInfo)};
+ position.oninput=()=>{
+  if(cover){cover={...cover,y:Number(position.value)};demo.style.setProperty('--cover-y',cover.y+'%')}
+ };
+ file.onchange=async()=>{
+  const selected=file.files[0];file.value='';
+  if(!selected)return;
+  processing=choose.disabled=remove.disabled=position.disabled=true;
+
+  save.disabled=true;message('Подготовка фото…');
+  try{
+   cover=await prepareCover(selected);
+   if(file.isConnected&&dlg.open){preview();message('Фото останется на этом устройстве.')}
+  }catch(err){message(err.message||'Не удалось открыть фото.',true)}
+  finally{processing=choose.disabled=remove.disabled=position.disabled=false;
+   if(file.isConnected)save.disabled=!colorOK('#'+code.value.replace(/^#/,'').trim())||Math.min(contrast(draft.ink,draft.bg),contrast(draft.ink,draft.paper))<3}
+ };
+ preview();
  const buttons=[...body.querySelectorAll('[data-part]')];
  function update(typing=false){
   paint($('#demo'),draft);
@@ -274,7 +357,7 @@ function themes(){
   if(!typing)code.value=draft[key].toUpperCase();
   code.style.setProperty('--chip',draft[key]);
   const low=Math.min(contrast(draft.ink,draft.bg),contrast(draft.ink,draft.paper))<3;
-  save.disabled=low;
+  save.disabled=low||processing;
   hint.textContent=low?'Текст сливается с фоном или карточкой. Измени один из цветов.':auto?'Тема будет меняться вместе с Telegram.':'Сохранится на этом устройстве.';
   hint.classList.toggle('problem',low)
  }
@@ -306,11 +389,13 @@ function themes(){
  };
  $('#resetColors').onclick=()=>{draft=defaults();auto=true;select(key)};
  save.onclick=()=>{
+  if(processing)return;
   const value=auto?null:draft;
-  try{localStorage.setItem(colorKey,JSON.stringify(value))}
-  catch{hint.textContent='Хранилище недоступно. Разреши сохранение данных.';return}
-  savedColors=value;theme();dlg.close();toast(auto?'Включена тема Telegram':'Тема сохранена')
+  try{localStorage.setItem(colorKey,JSON.stringify({version:2,colors:value,cover}))}
+  catch{hint.textContent='Не удалось сохранить. Проверь свободное место и доступ к хранилищу.';return}
+  savedCover=cover;savedColors=value;theme();dlg.close();toast('Оформление сохранено')
  };
+ dlg.addEventListener('close',()=>{if(file.isConnected)body.replaceChildren()},{once:true});
  select(key);dlg.showModal();dlg.scrollTop=0
 }
 

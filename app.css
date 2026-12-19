@@ -138,3 +138,26 @@ nav button.on{border-radius:14px}
 .saveRow button{flex:1;min-height:45px}.saveRow .primary{flex:1.55}
 @media(max-height:700px){.studio{gap:7px}#demo{padding:7px}#tone{height:100px}}
 
+
+.hasCover .hero,#demo.hasCover{
+ background-image:linear-gradient(90deg,rgba(0,0,0,.83) 0%,rgba(0,0,0,.61) 65%,rgba(0,0,0,.14) 100%),var(--cover-image);
+ background-position:center var(--cover-y);background-size:cover;background-repeat:no-repeat;color:white
+}
+.hasCover .hero .art,#demo.hasCover .art{display:none}
+.hasCover .hero h2,.hasCover .hero .kicker,.hasCover .hero p{color:white;text-shadow:0 1px 3px #0009}
+#demo.hasCover{aspect-ratio:3/1;padding:10px;width:100%;min-height:84px}
+#demo.hasCover .demoCard{background:transparent;color:white;padding-left:0;text-shadow:0 1px 3px #000b}
+#demo.hasCover .demoCard span{color:white}
+.photoBar{display:flex;gap:8px;align-items:center}
+.photoBar button{font-size:14px;min-height:42px}
+#choosePhoto{flex:1;background:var(--wash);color:var(--blue)}
+#choosePhoto svg{width:19px;height:19px}
+#removePhoto{color:var(--ink);border:1px solid var(--line)}
+.studio [hidden]{display:none!important}
+#photoCrop{display:flex;align-items:center;gap:14px;white-space:nowrap;font-size:13px}
+#photoCrop input{appearance:auto;accent-color:var(--blue);margin:0;padding:0;min-height:32px}
+#photoInfo{font-size:12px;color:var(--muted);margin-top:-6px}
+#photoInfo.problem{color:var(--amber)}
+.studio{grid-template-columns:minmax(0,1fr)}
+.studio .saveRow{position:sticky;bottom:-1px;z-index:2;background:var(--bg);padding:6px 0}
+
