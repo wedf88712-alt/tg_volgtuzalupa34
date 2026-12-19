@@ -231,6 +231,22 @@ def create_app(info, b):
                     if len(notes) >= 100:
                         raise web.HTTPBadRequest(text="У этого предмета уже 100 заметок.")
                     notes.append(dict(id=uuid4().hex, text=text.strip(), due=due) if due else text.strip())
+                elif action == "delete":
+                    title, pos = data.get("title"), data.get("position")
+                    if not isinstance(title, str) or type(pos) is not int or pos < 0:
+                        raise web.HTTPBadRequest()
+                    subjects = rec.get("sem_notes", {}).get(g, {})
+                    notes = subjects.get(title, [])
+                    if (
+                        not isinstance(notes, list)
+                        or pos >= len(notes)
+                        or "expected" not in data
+                        or notes[pos] != data["expected"]
+                    ):
+                        raise web.HTTPConflict(text="Список изменился. Открой заметки заново.")
+                    notes.pop(pos)
+                    if not notes:
+                        del subjects[title]
                 elif action in ("done", "undo"):
                     match = next(
                         (

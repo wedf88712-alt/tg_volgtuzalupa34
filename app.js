@@ -1,7 +1,7 @@
 "use strict";
 const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#sheet'), tg=window.Telegram?.WebApp, auth=tg?.initData||'';
 const esc=x=>String(x??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]));
-const paths={calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
+const paths={trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
 const icon=(k,n=20)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>';
 const art='<svg class="art" viewBox="0 0 170 110" aria-hidden="true"><circle cx="111" cy="48" r="43" fill="#94e9de" opacity=".09"/><circle cx="111" cy="48" r="31" fill="#94e9de" opacity=".12"/><circle cx="111" cy="48" r="21" fill="#ffd69b"/><path d="M0 104Q50 52 96 65T170 41V110H0" fill="#36878d"/><path d="M4 110Q47 75 82 78T170 57V110" fill="#64c8bc"/><path d="M30 110Q93 76 170 88V110" fill="#195464"/><path d="M59 37q5 -3 9 2 3 -6 9 -5 M79 21q4 -2 6 1 2 -4 6 -4" fill="none" stroke="#dcfff7" stroke-width="1.7" stroke-linecap="round"/></svg>';
 let catalog,me={},group='',teacher='',sub=0,tab='calendar',day='',days=[],request=0,results=[],mode='group',timer,profileError='',examGroup='';
@@ -72,11 +72,21 @@ function picker(m){
  $('#body').innerHTML='<div class="stack"><input id="q" autocomplete="off" placeholder="'+(m==='teacher'?'Фамилия':'Например, М-333')+'" aria-label="Поиск"><div id="results" class="stack"></div></div>';
  dlg.showModal();options();$('#q').addEventListener('input',options);$('#q').focus()
 }
+let visibleNotes=[],pendingDelete=null;
+function confirmDelete(index){
+ const n=visibleNotes[index];
+ if(!n)return;
+ pendingDelete={action:'delete',group:me.group,title:n.subject,position:n.position,expected:n.raw};
+ $('#modalTitle').textContent='Удалить заметку?';
+ $('#body').innerHTML='<div class="stack"><article class="card"><small>'+esc(short(n.subject))+'</small><h3 class="excerpt">'+esc(n.text)+'</h3></article><p>Заметка исчезнет из списка в приложении и в боте. Отменить удаление нельзя.</p><p id="warn" role="alert"></p><div class="confirm">'+button('close','Отмена')+button('delete-confirm','Удалить','danger')+'</div></div>';
+ dlg.showModal()
+}
 function notes(){
  if(!auth||profileError)return blank('note','Личные заметки','<p>'+esc(profileError||'Открой Mini App из личного чата с ботом. Там будут доступны твои заметки и дедлайны.')+'</p>');
  if(!me.group)return blank('note','Сначала сохрани свою группу',button('calendar','К расписанию','link'));
- const all=Object.entries(me.notes||{}).flatMap(([subject,items])=>items.map(n=>({subject,...(typeof n==='string'?{text:n}:n)})));
+ const all=Object.entries(me.notes||{}).flatMap(([subject,items])=>items.map((n,position)=>({...((typeof n==='string')?{text:n}:n),subject,position,raw:n})));
  all.sort((a,b)=>Number(!!a.done)-Number(!!b.done)||(a.due||'9999').localeCompare(b.due||'9999'));
+ visibleNotes=all;
  const tasks=all.filter(n=>n.due&&!n.done),done=all.filter(n=>n.due&&n.done),plain=all.filter(n=>!n.due);
  function section(label,rows){
    if(!rows.length)return '';
@@ -84,7 +94,7 @@ function notes(){
     const overdue=n.due&&n.due<catalog.today;
     const badge=n.done?'<span class="tag green">'+icon('check',15)+' Сдано</span>':n.due?'<span class="tag orange">'+(overdue?'Просрочено':'Не сдано')+'</span>':'';
     const action=n.id&&n.due?button((n.done?'undo:':'done:')+esc(n.id),n.done?'Вернуть в работу':'Отметить как сданное',n.done?'restore':'complete'):'';
-    return '<article class="card task '+(n.done?'finished':'')+'"><div class="row">'+badge+(n.due?'<small>Срок · '+title(n.due)+'</small>':'')+'</div><h3>'+esc(n.text)+'</h3><small>'+esc(short(n.subject))+'</small>'+action+'</article>'
+    return '<article class="card task '+(n.done?'finished':'')+'"><div class="row">'+badge+(n.due?'<small>Срок · '+title(n.due)+'</small>':'')+'</div><h3>'+esc(n.text)+'</h3><small>'+esc(short(n.subject))+'</small><div class="taskbuttons">'+action+button('delete:'+visibleNotes.indexOf(n),icon('trash',17)+'Удалить','remove')+'</div></article>'
    }).join('')+'</section>'
  }
  return '<div class="row"><h1>Заметки</h1>'+button('add',icon('plus',17)+'Добавить','primary')+'</div><p class="muted">Моя группа · '+esc(me.group)+'</p>'+(all.length?section('В работе',tasks)+section('Заметки без срока',plain)+section('Сдано',done):blank('note','Нет заметок','Добавь задание или срок сдачи.'))
@@ -114,6 +124,19 @@ document.addEventListener('click',async e=>{
  const el=e.target.closest('button[data-do]');if(!el||!catalog)return;
  const a=el.dataset.do;
  try{
+ if(a==='themes')return themes();
+ if(a.startsWith('palette:')){
+   palette=a.slice(8);theme();
+   try{localStorage.setItem('vstu.theme',palette)}catch{}
+   dlg.close();return
+ }
+ if(a.startsWith('delete:'))return confirmDelete(Number(a.slice(7)));
+ if(a==='delete-confirm'&&pendingDelete){
+   el.disabled=true;
+   try{await user(pendingDelete);pendingDelete=null;dlg.close();await render();toast('Заметка удалена')}
+   catch(err){if(dlg.open)$('#warn').textContent=err.message;else toast(err.message)}
+   return
+ }
  if(a==='more')return options(true);
  if(a==='close')return dlg.close();
  if(a==='pick'||a==='staff'||a==='examPick')return picker(a==='pick'?'group':a==='staff'?'teacher':'exam');
@@ -128,13 +151,54 @@ document.addEventListener('click',async e=>{
  }else if(/^d\d$/.test(a)){day=days[Number(a[1])].day;schedule();return}
  else if(/^s\d$/.test(a)){sub=Number(a[1]);schedule();return}
  else if(a==='mine'){teacher='';group=me.group||group;sub=me.sub||0}
- else if(a==='next'||a==='prev')day=shift(day,a==='next'?7:-7);
- else if(a==='today'||a==='tomorrow'){tab='calendar';day=shift(catalog.today,a==='today'?0:1)}
+ else if(a==='next'||a==='prev')day=shift(start(day),a==='next'?7:-7);
+ else if(a==='today'||a==='tomorrow'){tab='calendar';day=a==='today'?catalog.today:shift(day,1)}
  else if(tabs.some(([id])=>id===a)){tab=a;window.scrollTo(0,0);if(tab==='calendar')teacher='';if(tab==='exam')examGroup=''}
  await render()
  }catch(err){toast(err.message)}finally{el.disabled=false}
 });
-function theme(){document.documentElement.classList.toggle('dark',tg?.colorScheme==='dark'||(!auth&&matchMedia('(prefers-color-scheme: dark)').matches))}
+const palettes={
+ auto:['Как в Telegram',0,'f3f7f7','ffffff','106f67','8de5d3'],
+ rose:['Чёрный и розовый',1,'09080b','19141b','c02970','ff8fc3'],
+ berry:['Малина',1,'1d0b19','301326','ac225d','ff9faf'],
+ violet:['Аметист',1,'140f25','251d3c','6943c8','c7a6ff'],
+ blue:['Ночной синий',1,'090f21','15203b','345bc7','8ebeff'],
+ ice:['Ледник',1,'0a1720','142934','116780','81defb'],
+ mint:['Мята',1,'091c19','13312a','087363','80eac3'],
+ lime:['Лайм',1,'14180c','222b17','4e681c','c5ed76'],
+ gold:['Янтарь',1,'19130e','2b2116','985113','ffca74'],
+ coal:['Графит',1,'0b0c0e','1e2024','555864','e5e7ee'],
+ blush:['Сакура',0,'fff4f8','ffffff','a32059','ff96bc'],
+ lilac:['Лаванда',0,'f5f2ff','ffffff','6540bf','c8acff'],
+ sky:['Небо',0,'eef6ff','ffffff','2057b8','93c9ff'],
+ sea:['Бирюза',0,'edfafa','ffffff','006960','70e4d6'],
+ leaf:['Шалфей',0,'f2f7ed','ffffff','3e6b35','b5e18e'],
+ peach:['Персик',0,'fff4ed','ffffff','a33e19','ffb088'],
+ sand:['Кофе',0,'faf5ed','fffefa','765032','dfbb91']
+};
+let palette='auto';
+try{const saved=localStorage.getItem('vstu.theme');if(Object.hasOwn(palettes,saved))palette=saved}catch{}
+function themes(){
+ $('#modalTitle').textContent='Цветовая тема';
+ $('#body').innerHTML='<p class="muted">Выбор сохранится на этом устройстве.</p><div class="palettegrid">'+Object.entries(palettes).map(([id,[label,d,bg,paper,accent,bright]])=>
+ '<button data-do="palette:'+id+'" class="sample" aria-pressed="'+(palette===id)+'"><span class="preview" style="background:#'+bg+';color:#'+(d?bright:accent)+'"><i style="background:#'+accent+'"></i><i style="background:#'+bright+'"></i>'+(palette===id?icon('check',22):'')+'</span><span>'+label+'</span></button>').join('')+'</div>';
+ dlg.showModal();dlg.scrollTop=0
+}
+function theme(){
+ const root=document.documentElement;
+ const [,d,bg,paper,accent,bright]=palettes[palette];
+ const auto=palette==='auto',dark=auto?(tg?.colorScheme==='dark'||(!auth&&matchMedia('(prefers-color-scheme: dark)').matches)):!!d;
+ root.classList.toggle('dark',dark);root.classList.toggle('custom',!auto);
+ const values={bg,paper,accent,bright,blue:dark?bright:accent,nav:paper,ink:dark?'faf8fa':'19202c',muted:dark?'c1bec8':'556070'};
+ for(const [key,val] of Object.entries(values)){
+   if(auto)root.style.removeProperty('--'+key);
+   else root.style.setProperty('--'+key,'#'+val)
+ }
+ const color=auto?(dark?'#0e181f':'#f3f7f7'):'#'+bg;
+ $('meta[name="theme-color"]').content=color;
+ try{if(tg?.isVersionAtLeast?.('6.9'))tg.setHeaderColor(color);if(tg?.isVersionAtLeast?.('6.1'))tg.setBackgroundColor(color)}catch{}
+}
+
 theme();tg?.onEvent('themeChanged',theme);tg?.ready();tg?.expand();
 async function boot(){
  try{
