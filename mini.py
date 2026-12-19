@@ -84,6 +84,16 @@ def create_app(info, b):
             dict(
                 groups=parsed["groups"],
                 teachers=sorted(parsed["teachers"]),
+                examOnly=sorted(
+                    n
+                    for n, gs in parsed["teachers"].items()
+                    if not gs and n in parsed.get("teacher_exams", {})
+                ),
+                unlinked={
+                    n: sorted(gs)
+                    for n, gs in parsed.get("mentions", {}).items()
+                    if not parsed["teachers"].get(n)
+                },
                 exams=sorted({n for groups in info["exams"].values() for n in groups}),
                 today=now().date().isoformat(),
                 loaded=info.get("loaded", now()).strftime("%d.%m · %H:%M"),
@@ -98,7 +108,7 @@ def create_app(info, b):
             groups = parsed["teachers"].get(teacher)
         else:
             groups = [group] if group in parsed["groups"] else None
-        if not groups:
+        if groups is None:
             raise web.HTTPNotFound()
         try:
             start = datetime.strptime(req.query["d"], "%Y-%m-%d").replace(tzinfo=b.TZ)
@@ -119,7 +129,7 @@ def create_app(info, b):
                     a, z = b.lesson_bounds(day, item)
                     room, staff = [], []
                     for v in item["meta"]:
-                        (room if "зал" in v.casefold() or re.search(r"\d", v) else staff).append(v)
+                        (room if b.is_hall(v) or re.search(r"\d", v) else staff).append(v)
                     key = (a, z, item["kind"], item["subject"], tuple(room), tuple(staff), item["subgroup"])
                     card = lessons.setdefault(
                         key,
@@ -144,6 +154,17 @@ def create_app(info, b):
                 )
             )
         return web.json_response(days)
+
+    async def staff_exams(req):
+        entries = info["parsed"].get("teacher_exams", {}).get(req.query.get("t"), {})
+        return web.json_response(
+            [
+                [date, clock, title, room, ", ".join(sorted(groups))]
+                for (date, clock, title, room), groups in sorted(entries.items())
+            ]
+        )
+
+    app.router.add_get("/api/staff-exams", staff_exams)
 
     async def exams(req):
         group = req.query.get("g", "")
@@ -210,7 +231,7 @@ def create_app(info, b):
                     if len(notes) >= 100:
                         raise web.HTTPBadRequest(text="У этого предмета уже 100 заметок.")
                     notes.append(dict(id=uuid4().hex, text=text.strip(), due=due) if due else text.strip())
-                elif action == "done":
+                elif action in ("done", "undo"):
                     match = next(
                         (
                             x
@@ -222,7 +243,7 @@ def create_app(info, b):
                     )
                     if not match:
                         raise web.HTTPNotFound()
-                    match["done"] = True
+                    match["done"] = action == "done"
                 else:
                     raise web.HTTPBadRequest()
                 rec["last_seen"] = b.epoch()

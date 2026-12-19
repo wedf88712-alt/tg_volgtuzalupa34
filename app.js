@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#sheet'), tg=windo
 const esc=x=>String(x??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]));
 const paths={calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
 const icon=(k,n=20)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>';
-const art='<svg class="art" viewBox="0 0 176 150" fill="none" aria-hidden="true"><circle cx="117" cy="90" r="77" fill="#ffffff0b"/><circle cx="117" cy="90" r="61" stroke="#ffffff25"/><path d="M75 26h12m-6-6v12M140 47h8m-4-4v8M40 104h8m-4-4v8" stroke="#d7ccff" stroke-width="1.6"/><path d="M29 145l65-34 80 20-66 32z" fill="#392f9f"/><path d="M57 104l40-20 62 25v14l-42 23-60-26z" fill="#b9afff"/><path d="M57 104l40-20 62 25-42 22z" fill="#e1dcff"/><path d="M117 131l42-22v14l-42 23z" fill="#9184ed"/><path d="M62 112l51 22m-51-17 51 22" stroke="white" opacity=".8"/><path d="M47 86l43-22 60 22v15l-43 23-60-23z" fill="#79d6c3"/><path d="M47 86l43-22 60 22-43 23z" fill="#aff7db"/><path d="M107 109l43-23v15l-43 23z" fill="#519fa8"/><path d="M65 82l36 14v23l-6-7-7 1V92z" fill="#ffb872"/><g transform="rotate(13 108 60)"><rect x="83" y="34" width="62" height="62" rx="19" fill="#392fa9"/><rect x="78" y="30" width="62" height="62" rx="19" fill="#ffe1a4"/><circle cx="109" cy="61" r="24" fill="#fffdf3"/><path d="M109 45v16l12 5" stroke="#423693" stroke-width="4" stroke-linecap="round"/><circle cx="109" cy="61" r="3" fill="#ff916d"/></g></svg>';
+const art='<svg class="art" viewBox="0 0 170 110" aria-hidden="true"><circle cx="111" cy="48" r="43" fill="#94e9de" opacity=".09"/><circle cx="111" cy="48" r="31" fill="#94e9de" opacity=".12"/><circle cx="111" cy="48" r="21" fill="#ffd69b"/><path d="M0 104Q50 52 96 65T170 41V110H0" fill="#36878d"/><path d="M4 110Q47 75 82 78T170 57V110" fill="#64c8bc"/><path d="M30 110Q93 76 170 88V110" fill="#195464"/><path d="M59 37q5 -3 9 2 3 -6 9 -5 M79 21q4 -2 6 1 2 -4 6 -4" fill="none" stroke="#dcfff7" stroke-width="1.7" stroke-linecap="round"/></svg>';
 let catalog,me={},group='',teacher='',sub=0,tab='calendar',day='',days=[],request=0,results=[],mode='group',timer,profileError='',examGroup='';
 const tabs=[['calendar','Расписание'],['search','Поиск'],['exam','Экзамены'],['note','Заметки']];
 const dayName=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
@@ -32,6 +32,7 @@ function card(x,active){
  const tag=/практ|физк/i.test(x.kind)?' green':/лаб|семин/i.test(x.kind)?' orange':'';
  return '<article class="entry"><div class="times"><b>'+esc(x.start)+'</b><small>'+esc(x.end)+'</small></div><div class="card'+(active?' active':'')+'"><div class="pills"><span class="tag'+tag+'">'+esc(x.kind)+'</span>'+(x.sub?'<small>'+x.sub+' подгр.</small>':'')+(active?'<b class="tag green">Сейчас</b>':'')+'</div><h3>'+esc(short(x.title))+'</h3>'+(x.room?'<div class="meta">'+icon('pin',16)+esc(x.room)+'</div>':'')+'<div class="meta">'+icon('user',16)+esc(teacher?x.groups.join(', '):x.teacher||'Преподаватель не указан')+'</div></div></article>'
 }
+let upcoming=[],limit=60;
 function schedule(){
  const current=days.find(x=>x.day===day);if(!current)return;
  const list=current.items.filter(x=>teacher||!sub||!x.sub||x.sub===sub);
@@ -40,20 +41,33 @@ function schedule(){
  let banner;
  if(selected)banner=hero(time>=selected.start?'Идёт сейчас · до '+selected.end:'Следующая пара · '+selected.start,short(selected.title),selected.room||selected.kind);
  else if(list.length)banner=hero(today?'На сегодня всё':fmt(day,{weekday:'long'}),count(list.length),list[0].start+' – '+list.reduce((v,x)=>v>x.end?v:x.end,''));
- else banner=hero(current.label?'Свободный день':'Расписание',current.label?'Пар нет':'Нет данных',title(day));
+ else {
+  const next=days.find(d=>d.day>day&&d.items.some(x=>teacher||!sub||!x.sub||x.sub===sub));
+  banner=hero(fmt(day,{weekday:'long'}),current.label?'День без пар':'Нет данных',next?'Дальше · '+title(next.day):current.label?'Время для себя':'Проверь оригинал');
+ }
  const dates=days.map((x,i)=>'<button data-do="d'+i+'" class="'+(x.day===day?'sel ':'')+(x.day===catalog.today?'today':'')+'" aria-label="'+title(x.day)+'" aria-pressed="'+(x.day===day)+'"><span>'+dayName[i]+'</span>'+Number(x.day.slice(-2))+'</button>').join('');
  const subject=teacher?'<div class="row"><h2>'+esc(teacher)+'</h2>'+button('mine','Моя группа','link')+'</div>':'';
  const subgroup=teacher?'':'<div class="tabs">'+['Обе','1 подгр.','2 подгр.'].map((l,i)=>button('s'+i,l,i===sub?'on':'')).join('')+'</div>';
  const save=auth&&!profileError&&!teacher&&(group!==me.group||sub!==(me.sub||0))?button('save','Сохранить для бота','link prompt'):'';
- main.innerHTML=subject+'<div class="datebar"><h1>'+title(day)+'</h1><div class="inline"><button class="square" aria-label="Предыдущая неделя" data-do="prev">'+icon('prev')+'</button>'+button('today','Сегодня','link')+'<button class="square" aria-label="Следующая неделя" data-do="next">'+icon('next')+'</button></div></div><div class="days">'+dates+'</div><div class="content"><div>'+banner+subgroup+save+'</div><div><div class="row caption"><h2>Занятия</h2><small>'+esc(current.label||'')+'</small></div>'+(list.length?list.map(x=>card(x,x===selected&&x.start<=time)).join(''):blank('calendar',current.label?'Можно отдохнуть':'В таблице нет этой даты',button('tomorrow','К следующему дню →','link')))+'</div></div><p class="foot">Время Волгограда · обновлено '+esc(catalog.loaded)+'</p>'
+ const session=teacher&&upcoming.length?'<div class="stack session"><h2>Экзамены</h2>'+upcoming.map(([date,t,s,r,gs])=>'<article class="card"><span class="tag">'+title(date)+' · '+esc(t)+'</span><h3>'+esc(short(s))+'</h3><div class="meta">'+esc([gs,r].filter(Boolean).join(' · '))+'</div></article>').join('')+'</div>':'';
+ const refs=teacher&&catalog.unlinked[teacher];
+ if(refs||catalog.examOnly.includes(teacher)){
+  main.innerHTML=subject+session+(refs?'<p class="card">Указан в таблицах групп '+esc(refs.join(', '))+'. Даты и время пар уточни в оригинале расписания.</p>':'')+button('staff','Другой преподаватель','prompt');
+  return
+ }
+ main.innerHTML=subject+'<div class="datebar"><h1>'+title(day)+'</h1><div class="inline"><button class="square" aria-label="Предыдущая неделя" data-do="prev">'+icon('prev')+'</button>'+button('today','Сегодня','link')+'<button class="square" aria-label="Следующая неделя" data-do="next">'+icon('next')+'</button></div></div><div class="days">'+dates+'</div><div class="content"><div>'+banner+subgroup+save+'</div><div><div class="row caption"><h2>Занятия</h2><small>'+esc(current.label||'')+'</small></div>'+(list.length?list.map(x=>card(x,x===selected&&x.start<=time)).join(''):button('tomorrow','Следующий день '+icon('next',16),'nextday'))+'</div></div>'+session+'<p class="foot">Время Волгограда · обновлено '+esc(catalog.loaded)+'</p>'
 }
-function options(){
+function options(more=false){
+ limit=more===true?limit+60:60;
  const pool=mode==='teacher'?catalog.teachers:mode==='exam'?catalog.exams:catalog.groups;
  const q=norm($('#q').value);
- results=pool.filter(x=>norm(x).includes(q)).sort((a,b)=>Number(norm(b).startsWith(q))-Number(norm(a).startsWith(q))).slice(0,60);
- $('#results').innerHTML=results.map((x,i)=>button('r'+i,esc(x)+icon('next',16),'listbutton')).join('')||'<p class="muted">Совпадений нет. Попробуй часть названия.</p>'
+ results=pool.filter(x=>norm(x).includes(q)).sort((a,b)=>Number(norm(b).startsWith(q))-Number(norm(a).startsWith(q)));
+ const hasMore=results.length>limit;results=results.slice(0,limit);
+ $('#results').innerHTML=results.map((x,i)=>button('r'+i,esc(x)+(mode==='teacher'&&catalog.unlinked[x]?'<small>По таблице</small>':mode==='teacher'&&catalog.examOnly.includes(x)?'<small>Экзамены</small>':'')+icon('next',16),'listbutton')).join('')||'<p class="muted">Совпадений нет. Попробуй часть названия.</p>'
+ if(hasMore)$('#results').insertAdjacentHTML('beforeend',button('more','Показать ещё','primary'))
 }
 function picker(m){
+
  mode=m;$('#modalTitle').textContent=m==='teacher'?'Преподаватели':m==='exam'?'Группы на сессии':'Выбери группу';
  $('#body').innerHTML='<div class="stack"><input id="q" autocomplete="off" placeholder="'+(m==='teacher'?'Фамилия':'Например, М-333')+'" aria-label="Поиск"><div id="results" class="stack"></div></div>';
  dlg.showModal();options();$('#q').addEventListener('input',options);$('#q').focus()
@@ -63,7 +77,17 @@ function notes(){
  if(!me.group)return blank('note','Сначала сохрани свою группу',button('calendar','К расписанию','link'));
  const all=Object.entries(me.notes||{}).flatMap(([subject,items])=>items.map(n=>({subject,...(typeof n==='string'?{text:n}:n)})));
  all.sort((a,b)=>Number(!!a.done)-Number(!!b.done)||(a.due||'9999').localeCompare(b.due||'9999'));
- return '<div class="row"><h1>Заметки</h1>'+button('add',icon('plus',17)+'Добавить','primary')+'</div><p class="muted">Моя группа · '+esc(me.group)+'</p><div class="stack">'+(all.map(n=>'<article class="card"><small>'+esc(short(n.subject))+'</small><h3>'+esc(n.text)+'</h3>'+(n.due?'<div class="row"><span class="tag '+(n.done?'green':'orange')+'">'+(n.done?'Сдано':'До '+title(n.due))+'</span>'+(n.done?'':button('done:'+esc(n.id),'Сдано ✓','link'))+'</div>':'')+'</article>').join('')||blank('note','Нет заметок','Добавь задание или срок сдачи.'))+'</div>'
+ const tasks=all.filter(n=>n.due&&!n.done),done=all.filter(n=>n.due&&n.done),plain=all.filter(n=>!n.due);
+ function section(label,rows){
+   if(!rows.length)return '';
+   return '<section class="tasks stack"><h2>'+label+' · '+rows.length+'</h2>'+rows.map(n=>{
+    const overdue=n.due&&n.due<catalog.today;
+    const badge=n.done?'<span class="tag green">'+icon('check',15)+' Сдано</span>':n.due?'<span class="tag orange">'+(overdue?'Просрочено':'Не сдано')+'</span>':'';
+    const action=n.id&&n.due?button((n.done?'undo:':'done:')+esc(n.id),n.done?'Вернуть в работу':'Отметить как сданное',n.done?'restore':'complete'):'';
+    return '<article class="card task '+(n.done?'finished':'')+'"><div class="row">'+badge+(n.due?'<small>Срок · '+title(n.due)+'</small>':'')+'</div><h3>'+esc(n.text)+'</h3><small>'+esc(short(n.subject))+'</small>'+action+'</article>'
+   }).join('')+'</section>'
+ }
+ return '<div class="row"><h1>Заметки</h1>'+button('add',icon('plus',17)+'Добавить','primary')+'</div><p class="muted">Моя группа · '+esc(me.group)+'</p>'+(all.length?section('В работе',tasks)+section('Заметки без срока',plain)+section('Сдано',done):blank('note','Нет заметок','Добавь задание или срок сдачи.'))
 }
 function add(){
  $('#modalTitle').textContent='Новая заметка';$('#body').innerHTML='<form class="stack"><label>Предмет<select name="title" required>'+me.subjects.map(s=>'<option value="'+esc(s)+'">'+esc(short(s))+'</option>').join('')+'</select></label><textarea name="text" required maxlength="500" placeholder="Что нужно сделать?" aria-label="Задание"></textarea><label>Срок сдачи · необязательно<input type="date" name="due" min="'+catalog.today+'"></label><p id="warn"></p><button class="primary">Сохранить</button></form>';
@@ -83,18 +107,19 @@ async function render(){
  const items=await api('/api/exams?g='+encodeURIComponent(g));if(seq!==request)return;
  main.innerHTML='<div class="row"><h1>Экзамены</h1>'+button('examPick',esc(g)+icon('down',15))+'</div><p class="muted">Зимняя сессия 2026/27</p><div class="stack">'+(items.map(([date,t,s,staff,room])=>'<article class="card"><div class="row"><span class="tag">'+title(date)+'</span><b>'+esc(t||'Время уточняется')+'</b></div><h3>'+esc(short(s))+'</h3><div class="meta">'+icon('pin',16)+esc(room||'Аудитория уточняется')+'</div><div class="meta">'+icon('user',16)+esc(staff||'Преподаватель не указан')+'</div></article>').join('')||blank('exam','Экзамены не найдены','Проверь оригинал расписания.'))+'<a class="btn" target="_blank" rel="noopener" href="https://www.vstu.ru/student/raspisaniya/exam/">Расписание ВолгГТУ ↗</a></div>';return}
  if(!teacher&&!group){main.innerHTML=button('pick','Выбрать группу');return}
- const dates=await api('/api/week?'+new URLSearchParams({g:group,t:teacher,d:start(day)}));if(seq!==request)return;days=dates;schedule()
+ const [dates,events]=await Promise.all([api('/api/week?'+new URLSearchParams({g:group,t:teacher,d:start(day)})),teacher?api('/api/staff-exams?t='+encodeURIComponent(teacher)):[]]);if(seq!==request)return;days=dates;upcoming=events;schedule()
  }catch(err){if(seq===request)main.innerHTML=blank('calendar',err.message,button('retry','Обновить','link')+button('today','Сегодня','link'))}
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button[data-do]');if(!el||!catalog)return;
  const a=el.dataset.do;
  try{
+ if(a==='more')return options(true);
  if(a==='close')return dlg.close();
  if(a==='pick'||a==='staff'||a==='examPick')return picker(a==='pick'?'group':a==='staff'?'teacher':'exam');
  if(a==='add')return add();
- if(a==='save'||a.startsWith('done:')){
- el.disabled=true;await user(a==='save'?{action:'group',group,sub:sub||null}:{action:'done',group:me.group,id:a.slice(5)});toast('Сохранено в боте')
+ if(a==='save'||/^(done|undo):/.test(a)){
+ el.disabled=true;await user(a==='save'?{action:'group',group,sub:sub||null}:{action:a.slice(0,4),group:me.group,id:a.slice(5)});toast(a.startsWith('done:')?'Перенесено в «Сдано»':a.startsWith('undo:')?'Возвращено в работу':'Сохранено в боте')
  }else if(/^r\d+$/.test(a)){
  const x=results[Number(a.slice(1))];dlg.close();tab=mode==='exam'?'exam':'calendar';
  if(mode==='exam')examGroup=x;

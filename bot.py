@@ -355,6 +355,8 @@ def parse_schedule(filepath, raw=None):
             continue
         if part and part["calendar_weeks"]:
             merge_catalog(catalog, part)
+            for name, groups in part.get("mentions", {}).items():
+                catalog.setdefault("mentions", {}).setdefault(name, set()).update(groups)
             header = " ".join(
                 cell_text(sheet, r, c) for r in range(min(9, sheet.nrows)) for c in range(sheet.ncols)
             )
@@ -372,24 +374,73 @@ def parse_schedule(filepath, raw=None):
     return catalog
 
 
+def is_hall(value):
+    return bool(re.search(r"\bзал(?:а|ы|е)?\b", value, re.I))
+
+
 def teacher_names(item):
+    seen = set()
     for value in item["meta"]:
-        if "зал" in value.casefold() or re.search(r"\d", value):
+        if is_hall(value):
             continue
-        name = re.sub(r"^(?:(?:ст|доц|проф|преп|асс)\.\s*)+", "", value, flags=re.I)
-        if name.casefold() in {
-            "английский",
-            "немецкий",
-            "французский",
-            "вакансия",
-            "руководитель",
-            "испанский",
-            "китайский",
-            "итальянский",
-        }:
-            continue
-        if re.fullmatch(r"[А-ЯЁ][а-яё-]{2,}(?:\s*[А-ЯЁ]\.\s*[А-ЯЁ]\.?)?", name):
-            yield name
+        value = re.sub(r"(?<=[а-яё])-(?=[а-яё])", "", value)
+        value = re.sub(r"([А-ЯЁ][а-яё]+) ([а-яё]+)(?=\s+[А-ЯЁ]\.)", r"\1\2", value)
+        value = re.sub(r"(?<=\.)\s+(?=(?:доц|проф|асс)\.)", ", ", value)
+        value = re.sub(r"([А-ЯЁ]),(?=[А-ЯЁ]\.)", r"\1.", value)
+        for part in re.split(r"[,;/&]|\s+и\s+", value):
+            part = re.sub(
+                r"^(?:(?:ст|доц|проф|преподаватель|преп|пр|ассистент|ассист|асс|акад|асп)(?:\.\s*|\s+))+",
+                "",
+                part.strip(),
+                flags=re.I,
+            )
+            part = re.sub(r"\s+(?:[А-ЯЁ]\s*[-–]?\s*)?\d+.*$|\s*\((?:англ|нем|фр)\.?\)$", "", part)
+            m = re.fullmatch(
+                r"([А-ЯЁ][а-яё]{2,}(?:-[А-ЯЁа-яё][а-яё]+)?)(?:[\s.]*([А-ЯЁ])(?:[\s.]*([А-ЯЁ]))?\.?)?",
+                part.strip(),
+            )
+            if not m or m[1].casefold() in {
+                "английский",
+                "немецкий",
+                "французский",
+                "вакансия",
+                "руководитель",
+                "испанский",
+                "китайский",
+                "итальянский",
+                "зал",
+                "лекция",
+                "практика",
+                "семинар",
+                "лабораторная",
+                "физкультура",
+                "англ",
+                "нем",
+                "фитнес",
+                "спортзал",
+                "вак",
+                "каф",
+                "ауд",
+                "руковод",
+                "начальник",
+            }:
+                continue
+            name = m[1] + (" " + "".join(i + "." for i in m.groups()[1:] if i) if m[2] else "")
+            if name not in seen:
+                seen.add(name)
+                yield name
+
+
+def teacher_exams(parsed, files):
+    teachers = dict(parsed.setdefault("class_teachers", parsed["teachers"]))
+    exams = {}
+    for groups in files.values():
+        for group, events in groups.items():
+            for date, clock, title, staff, room in events:
+                for name in teacher_names({"meta": [staff]}):
+                    teachers.setdefault(name, set())
+                    exams.setdefault(name, {}).setdefault((date, clock, title, room), set()).add(group)
+    parsed.update(teachers=teachers, teacher_exams=exams)
 
 
 def build_index(parsed):
@@ -400,6 +451,8 @@ def build_index(parsed):
                 for lesson in lessons:
                     for name in teacher_names(lesson):
                         teachers.setdefault(name, set()).add(group)
+    for name in parsed.get("mentions", {}):
+        teachers.setdefault(name, set())
     parsed["teachers"] = teachers
 
 
@@ -440,6 +493,8 @@ def read_catalog(filepath, folder):
             skipped += 1
             print(f"Пропущен файл {file.name}: {type(exc).__name__}", flush=True)
             continue
+        for name, gs in part.get("mentions", {}).items():
+            parsed.setdefault("mentions", {}).setdefault(name, set()).update(gs)
         digest.update(hashlib.sha256(raw).digest())
         for key in ("faculty", "course"):
             parsed.setdefault(key, {}).update(part.get(key, {}))
@@ -516,6 +571,7 @@ async def refresh_catalog(context):
 async def reload_catalog(info):
     async with catalog_lock:
         updated = await asyncio.to_thread(load_schedule_version, EXCEL_FILE, DATA / "schedule_history.json")
+        teacher_exams(updated["parsed"], info.get("exams", {}))
         info.update(updated)
 
 
@@ -553,6 +609,15 @@ def parse_sheet(sheet):
         name = cell_text(sheet, header, c)
         if re.search(r"[А-Яа-яA-Za-z]", name) and re.search(r"\d", name) and len(name.encode()) < 50:
             groups[name] = (c, merges.get((header, c), min(c + 4, sheet.ncols)))
+    mentions = {}
+    for group, (left, right) in groups.items():
+        for r in range(starts[0], sheet.nrows):
+            for col in range(left, right):
+                raw = sheet.cell_value(r, col)
+                if isinstance(raw, str) and "." in raw and re.search(r"[А-ЯЁ][а-яё]{2}", raw):
+                    for name in teacher_names({"meta": [" ".join(raw.split())]}):
+                        if "." in name:
+                            mentions.setdefault(name, set()).add(group)
     data = {g: {} for g in groups}
     subjects = {g: [] for g in groups}
     calendar = {}
@@ -604,6 +669,7 @@ def parse_sheet(sheet):
         subjects[group] = list(dict.fromkeys(index.values()))
         subject_index[group] = index
     return dict(
+        mentions=mentions,
         groups=list(groups),
         calendar_weeks=calendar,
         data=data,
@@ -637,7 +703,7 @@ def format_pair_block(item):
     end = PAIR_TIMES[f"{last - 1}-{last}"].split("-")[1].replace(".", ":")
     rooms, teachers = [], []
     for value in item["meta"]:
-        if "зал" in value.casefold():
+        if is_hall(value):
             rooms.append(value)
         elif re.search(r"\d", value):
             rooms.append("ауд. " + value)
@@ -898,6 +964,7 @@ def sync_exams(old):
 
 async def refresh_exams(context):
     files, checked, errors = await asyncio.to_thread(sync_exams, context.bot_data.get("exams", {}))
+    teacher_exams(context.bot_data["parsed"], files)
     context.bot_data.update(exams=files, exam_sync=f"Экзамены · проверено {checked}, ошибок {errors}")
     if not checked or errors:
         await alert(context, context.bot_data["exam_sync"])
@@ -1074,8 +1141,32 @@ def teacher_week(parsed, name, now, offset):
             lines.append("<b>" + format_ru_date_with_weekday(day).capitalize() + "</b>")
             for (_, card), groups in sorted(cards.items()):
                 lines.append(card + "\n" + html.escape(", ".join(groups)))
-    if len(lines) == 1:
+    if not parsed["teachers"][name] and name in parsed.get("mentions", {}):
+        lines.append(
+            "Есть в таблицах групп "
+            + html.escape(", ".join(sorted(parsed["mentions"][name])))
+            + ". Даты пар проверь в оригинале."
+        )
+    elif len(lines) == 1 and parsed["teachers"][name]:
         lines.append("В загруженных таблицах занятий на этой неделе нет.")
+    for (date, clock, title, room), groups in sorted(parsed.get("teacher_exams", {}).get(name, {}).items()):
+        lines.append(
+            "🎓 Экзамен · "
+            + html.escape(
+                " · ".join(
+                    filter(
+                        None,
+                        [
+                            datetime.fromisoformat(date).strftime("%d.%m.%Y"),
+                            clock,
+                            title,
+                            room,
+                            ", ".join(sorted(groups)),
+                        ],
+                    )
+                )
+            )
+        )
     prefix = "teacher:" + subject_key("teacher", name)
     return "\n\n".join(lines), keyboard(
         [("← Неделя", f"{prefix}:{offset - 1}"), ("Неделя →", f"{prefix}:{offset + 1}")],
@@ -1282,7 +1373,7 @@ def section_screen(section, parsed, rec, now):
         day = datetime.fromisoformat(due)
         label = "Просрочено" if day.date() < now.date() else "Ближайший дедлайн"
         lines.extend([f"{label} · {day:%d.%m.%Y}", f"<b>{html.escape(subject)}</b>", html.escape(body)])
-        rows.append([("✓ Сдано", "finish:" + ident)])
+        rows.append([("Отметить сданным", "finish:" + ident)])
     else:
         lines.append("Открытых дедлайнов нет.")
     rows.extend(
@@ -1390,7 +1481,7 @@ def personal_deadlines(rec, page):
     ):
         day = datetime.fromisoformat(due)
         lines.append(f"<b>{index}. {day:%d.%m.%Y} · {html.escape(subject)}</b>\n{html.escape(body[:400])}")
-        rows.append([(f"✓ Сдано · {index}", f"done:{ident}:{page}")])
+        rows.append([(f"Отметить сданным · №{index}", f"done:{ident}:{page}")])
     if not tasks:
         lines.append("Открытых дедлайнов нет. Добавить работу можно в разделе «Семестровые работы».")
     rows.extend(page_navigation("tasks", page, len(tasks), size))
@@ -1552,7 +1643,7 @@ def next_lesson_text(parsed, group, now, subgroup):
 def note_label(note):
     if isinstance(note, dict):
         due = datetime.fromisoformat(note["due"]).strftime("%d.%m.%Y")
-        return f"{note['text']} · до {due}" + (" · ✓ сдано" if note.get("done") else "")
+        return f"{note['text']} · до {due}" + (" · ✓ сдано" if note.get("done") else " · Не сдано")
     return str(note)
 
 
@@ -2959,6 +3050,7 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, serialized(text_menu_handler)))
 
     app.bot_data["exams"] = read_exams()
+    teacher_exams(parsed, app.bot_data["exams"])
     app.job_queue.run_once(make_backup, when=5, name="startup_backup")
     app.job_queue.run_daily(make_backup, time=time(3, 10, tzinfo=TZ), name="daily_backup")
     app.job_queue.run_repeating(refresh_exams, interval=21600, first=10, name="exam_refresh")
