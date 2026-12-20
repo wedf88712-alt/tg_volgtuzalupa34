@@ -442,7 +442,9 @@ async function boot(){
  }catch(err){main.innerHTML=blank('calendar','Ошибка загрузки','<a class="btn" href="/">Повторить</a>')}
 }
 boot();
+loadSky();
 async function tick(){
+ loadSky();
  if(!catalog||dlg.open||document.hidden)return;
  const local=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
  if(local!==catalog.today){

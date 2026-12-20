@@ -255,3 +255,18 @@ nav button.on{border-radius:14px}
 #tripPicker .link{justify-self:start;min-height:32px;padding:3px}
 #tripBoard,.trip .content>*{min-width:0;overflow-wrap:anywhere}
 #tripLabel{margin-bottom:-10px}
+
+.brandText{display:grid;align-content:center;gap:2px;min-width:0}
+#weather{display:block;color:var(--blue);font-size:12px;line-height:1.2;letter-spacing:0;font-weight:550;min-height:20px;text-align:left;background:transparent;padding:0;max-width:145px;border-radius:4px}
+#vehicle{margin-top:0;scroll-margin-top:14px}
+#tripPlan,#stopSummary:not(:empty){display:grid;gap:6px;min-width:0}
+#stopSummary:not(:empty){padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);margin-bottom:12px}
+#stopSummary .link{justify-self:start;padding:4px;min-height:32px}
+#tripPlan small,#stopSummary small{overflow-wrap:anywhere}
+.trip .travelNums{grid-template-columns:1fr 1fr}
+.trip .manualSwitch{display:flex;align-items:center;gap:9px;min-height:32px}
+.trip .manualSwitch input{margin:0;width:18px;height:18px;accent-color:var(--accent)}
+.trip [hidden]{display:none}
+.trip #jamLevel{margin-top:6px;color:var(--ink);font-size:15px}
+@media(max-width:430px){.brand{flex-shrink:1;min-width:0}.tools{flex-shrink:0}.tools #pick{max-width:32vw}#weather{font-size:11px;max-width:112px}.brand .wordmark{width:44px}}
+@media(max-width:350px){.tools #pick{max-width:28vw}.brand .wordmark{width:37px}#weather{font-size:10px}}
