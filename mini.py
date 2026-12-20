@@ -57,7 +57,7 @@ def create_app(info, b):
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+                "Content-Security-Policy": "default-src 'self'; frame-src https://yandex.ru; img-src 'self' blob: data:; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
             }
         )
         return resp
@@ -66,6 +66,7 @@ def create_app(info, b):
     for name, mime, path in [
         ("index.html", "text/html", "/"),
         ("app.css", "text/css", "/app.css"),
+        ("trip.js", "application/javascript", "/trip.js"),
         ("app.js", "application/javascript", "/app.js"),
     ]:
         content = (ROOT / name).read_text(encoding="utf-8-sig")
@@ -281,6 +282,8 @@ def create_app(info, b):
                 )
             )
 
+    import transport
+    transport.mount(app, now, identify, b.BOT_TOKEN)
     app.router.add_get("/api/catalog", index)
     app.router.add_get("/api/week", week)
     app.router.add_get("/api/exams", exams)

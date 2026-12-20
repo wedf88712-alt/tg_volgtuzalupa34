@@ -1,11 +1,11 @@
 "use strict";
 const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#sheet'), tg=window.Telegram?.WebApp, auth=tg?.initData||'';
 const esc=x=>String(x??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]));
-const paths={trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
+const paths={trip:'M4 16V6Q4 3 8 3H16Q20 3 20 6V16Q20 19 17 19H7Q4 19 4 16 M4 12H20 M4 7H20 M8 15H9 M15 15H16 M7 19V21 M17 19V21',trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
 const icon=(k,n=20)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>';
 const art='<svg class="art" viewBox="0 0 170 110" aria-hidden="true"><circle cx="111" cy="48" r="43" fill="#94e9de" opacity=".09"/><circle cx="111" cy="48" r="31" fill="#94e9de" opacity=".12"/><circle cx="111" cy="48" r="21" fill="#ffd69b"/><path d="M0 104Q50 52 96 65T170 41V110H0" fill="#36878d"/><path d="M4 110Q47 75 82 78T170 57V110" fill="#64c8bc"/><path d="M30 110Q93 76 170 88V110" fill="#195464"/><path d="M59 37q5 -3 9 2 3 -6 9 -5 M79 21q4 -2 6 1 2 -4 6 -4" fill="none" stroke="#dcfff7" stroke-width="1.7" stroke-linecap="round"/></svg>';
 let catalog,me={},group='',teacher='',sub=0,tab='calendar',day='',days=[],request=0,results=[],mode='group',timer,profileError='',examGroup='';
-const tabs=[['calendar','Расписание'],['search','Поиск'],['exam','Экзамены'],['note','Заметки']];
+const tabs=[['calendar','Расписание'],['search','Поиск'],['exam','Экзамены'],['note','Заметки'],['trip','Транспорт']];
 const dayName=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const fmt=(d,opts)=>new Date(d+'T12:00:00Z').toLocaleDateString('ru-RU',{...opts,timeZone:'UTC'});
 const shift=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10);
@@ -55,7 +55,7 @@ function schedule(){
   main.innerHTML=subject+session+(refs?'<p class="card">Указан в таблицах групп '+esc(refs.join(', '))+'. Даты и время пар уточни в оригинале расписания.</p>':'')+button('staff','Другой преподаватель','prompt');
   return
  }
- main.innerHTML=subject+'<div class="datebar"><h1>'+title(day)+'</h1><div class="inline"><button class="square" aria-label="Предыдущая неделя" data-do="prev">'+icon('prev')+'</button>'+button('today','Сегодня','link')+'<button class="square" aria-label="Следующая неделя" data-do="next">'+icon('next')+'</button></div></div><div class="days">'+dates+'</div><div class="content"><div>'+banner+subgroup+save+'</div><div><div class="row caption"><h2>Занятия</h2><small>'+esc(current.label||'')+'</small></div>'+(list.length?list.map(x=>card(x,x===selected&&x.start<=time)).join(''):button('tomorrow','Следующий день '+icon('next',16),'nextday'))+'</div></div>'+session+'<p class="foot">Время Волгограда · обновлено '+esc(catalog.loaded)+'</p>'
+ main.innerHTML=subject+'<div class="datebar"><h1>'+title(day)+'</h1><div class="inline"><button class="square" aria-label="Предыдущая неделя" data-do="prev">'+icon('prev')+'</button>'+button('today','Сегодня','link')+'<button class="square" aria-label="Следующая неделя" data-do="next">'+icon('next')+'</button></div></div><div class="days">'+dates+'</div><div class="content"><div>'+banner+subgroup+save+(!teacher&&list.length?button('trip',icon('trip',17)+'Когда выходить?','link prompt'):'')+'</div><div><div class="row caption"><h2>Занятия</h2><small>'+esc(current.label||'')+'</small></div>'+(list.length?list.map(x=>card(x,x===selected&&x.start<=time)).join(''):button('tomorrow','Следующий день '+icon('next',16),'nextday'))+'</div></div>'+session+'<p class="foot">Время Волгограда · обновлено '+esc(catalog.loaded)+'</p>'
 }
 function options(more=false){
  limit=more===true?limit+60:60;
@@ -106,6 +106,7 @@ function add(){
 }
 async function render(){
  const seq=++request;header();
+ if(tab==='trip')return showTrip(seq);
  if(tab==='search'){
  main.innerHTML='<h1>Поиск</h1><p class="muted">'+catalog.groups.length+' групп · '+catalog.teachers.length+' преподавателей</p><div class="stack">'+button('pick',icon('calendar')+'Расписание группы'+icon('next'),'listbutton')+button('staff',icon('user')+'Найти преподавателя'+icon('next'),'listbutton')+button('examPick',icon('exam')+'Экзамены по группам'+icon('next'),'listbutton')+'</div>';return}
  if(tab==='note'){main.innerHTML=notes();return}
@@ -139,7 +140,7 @@ document.addEventListener('click',async e=>{
  if(a==='save'||/^(done|undo):/.test(a)){
  el.disabled=true;await user(a==='save'?{action:'group',group,sub:sub||null}:{action:a.slice(0,4),group:me.group,id:a.slice(5)});toast(a.startsWith('done:')?'Перенесено в «Сдано»':a.startsWith('undo:')?'Возвращено в работу':'Сохранено в боте')
  }else if(/^r\d+$/.test(a)){
- const x=results[Number(a.slice(1))];dlg.close();tab=mode==='exam'?'exam':'calendar';
+ const x=results[Number(a.slice(1))];dlg.close();tab=mode==='exam'?'exam':tab==='trip'&&mode==='group'?'trip':'calendar';
  if(mode==='exam')examGroup=x;
  else if(mode==='teacher')teacher=x;
  else{group=x;teacher='';examGroup='';sub=group===me.group?me.sub||0:0;try{localStorage.setItem('vstu.group',group)}catch{}}
@@ -449,9 +450,9 @@ async function tick(){
      const fresh=await api('/api/catalog');
      if(day===catalog.today)day=fresh.today;
      catalog=fresh;
-     if(tab==='calendar')await render();
+     if(tab==='calendar'||tab==='trip')await render();
    }catch{}
- }else if(tab==='calendar'&&main.querySelector('.days'))schedule()
+ }else if(tab==='trip')refreshTrip();else if(tab==='calendar'&&main.querySelector('.days'))schedule()
 }
 setInterval(tick,60000);
 document.addEventListener('visibilitychange',tick);

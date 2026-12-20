@@ -213,3 +213,38 @@ nav button.on{border-radius:14px}
 .sectorNo :is(text,circle){fill:var(--wheel-on-no)}
 .wheelScores>div:first-child{background:var(--wheel-yes);color:var(--wheel-on-yes)}
 .wheelScores>div:last-child{background:var(--wheel-no);color:var(--wheel-on-no)}
+
+/* Transport */
+.trip{padding-bottom:32px}
+.tripCol,.tripBox{display:grid;align-content:start;min-width:0;gap:14px}
+.tripBox{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:16px;gap:12px}
+.trip .row{gap:8px;flex-wrap:wrap}
+.trip h2,.trip h3{margin:0;overflow-wrap:anywhere}
+.trip h3{margin:14px 0 8px}
+.trip small,.trip label,.trip summary{display:block;color:var(--muted);font-size:13px;line-height:1.45}
+.trip input{margin-top:5px;font-weight:500;color:var(--ink);font-size:16px}
+.tripdate{margin:8px 0 15px}
+.tripdate button{padding:9px;min-height:42px}
+.tripNums{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:7px}
+.tripNums label{font-size:12px;display:grid;align-content:end}
+.tripNums input{background:var(--bg);padding:10px}
+.tripLead{background:linear-gradient(145deg,var(--wash),var(--paper) 48%)}
+.trip strong{display:block;letter-spacing:-.04em;font-size:clamp(23px,6.8vw,32px);line-height:1.25;color:var(--blue);margin:7px 0}
+.tripWarn{display:block;margin-top:8px}
+.tripChips,.tripSources,#tripLinks{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.trip a,.trip summary,.trip .link{color:var(--blue);font-size:13px;cursor:pointer;text-underline-offset:3px}
+.trip a{display:inline-block;padding:6px 0;margin-right:6px}
+.tripChips button,.tripResult{font-size:13px;padding:9px 11px;background:var(--bg);color:var(--ink);min-height:38px;overflow-wrap:anywhere}
+.tripChips button.on,.tripTimes{background:var(--wash);color:var(--blue)}
+.tripResult{width:100%;text-align:left;justify-content:flex-start;border-radius:0;border-bottom:1px solid var(--line);background:transparent}
+#tripList{max-height:225px;overflow:auto}
+#tripBoard{scroll-margin:20px}
+.tripLine{border-top:1px solid var(--line);padding:14px 0 6px;font-size:14px;line-height:1.5}
+.tripTimes{width:fit-content;padding:6px 10px;border-radius:10px;font-weight:700;margin:7px 0;font-variant-numeric:tabular-nums}
+.trip details{font-size:13px;line-height:1.8}
+#tripMap iframe{border:0;width:100%;height:300px;border-radius:14px}
+#tripMap button{width:100%;min-height:48px}
+@media(max-width:375px){.tripdate span{display:none}nav button{font-size:9px}.tripBox{padding:12px}}
+@media(min-width:730px){nav button{font-size:13px;gap:4px}.trip .content{align-items:start}}
+
+
