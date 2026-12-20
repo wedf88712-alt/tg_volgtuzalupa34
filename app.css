@@ -248,3 +248,10 @@ nav button.on{border-radius:14px}
 @media(min-width:730px){nav button{font-size:13px;gap:4px}.trip .content{align-items:start}}
 
 
+
+#tripPicker:not(:empty){border-radius:16px;background:var(--wash);padding:14px;margin:10px 0;display:grid;gap:10px;min-width:0}
+#tripPicker label,#tripLabel{font-weight:650;color:var(--ink);min-width:0}
+#tripPicker select{margin-top:7px;color:var(--ink);font-size:16px;text-overflow:ellipsis}
+#tripPicker .link{justify-self:start;min-height:32px;padding:3px}
+#tripBoard,.trip .content>*{min-width:0;overflow-wrap:anywhere}
+#tripLabel{margin-bottom:-10px}

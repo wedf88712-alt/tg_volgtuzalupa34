@@ -38,8 +38,9 @@ async function showTrip(seq){
  const list=Object.keys(dict);
  if(!exists(cfg.home)||route(cfg.home))cfg.home='';
  cfg.fav=Array.isArray(cfg.fav)?cfg.fav.filter(exists).slice(0,16):[];
- let current=tripSelection?.key||cfg.home,dir=tripSelection?.dir||'A',filter='',rows=[],homeRows=null,estimate=null;
+ let current=tripSelection?.key||cfg.home,dir=tripSelection?.dir||'A',filter='stop',rows=[],homeRows=null,estimate=null;
  const save=()=>{try{localStorage.setItem(tripKey(),JSON.stringify(cfg))}catch{toast('Не удалось сохранить на устройстве')}};
+ let targetPath=tripSelection?.path||'',targetName=tripSelection?.name??(current===cfg.home?cfg.line:''),showAll=false;
  tripSelection=null;
  const control=(name,label,cls='')=>`<button type="button" class="${cls}" data-trip="${esc(name)}">${label}</button>`;
  const maps='https://yandex.ru/maps/38/volgograd/';
@@ -63,9 +64,9 @@ async function showTrip(seq){
  <div id="tripMap">${control('map',icon('pin')+'Показать карту Волгограда','primary')}</div>
  <small>Яндекс Карты · текущая ситуация на дорогах. Проверь время перед выездом.</small></article>
  </section><section class="tripCol"><article class="tripBox">
- <h2>Отправления</h2>
+ <h2>Отправления</h2><label for="tripSearch" id="tripLabel">1. Выбери остановку</label>
  <input id="tripSearch" type="search" placeholder="Остановка, станция или № маршрута" aria-label="Поиск транспорта">
- <div id="tripFilters" class="tripChips"></div>
+ <details id="cityFilters"><summary>Поиск по всему городу</summary><div id="tripFilters" class="tripChips"></div></details>
  <div id="tripFav" class="tripChips"></div><div id="tripList"></div>
  <div id="tripBoard"></div></article>
  <small>Время Волгограда · избранное и настройки хранятся на этом устройстве.</small></section></div></div>`;
@@ -106,19 +107,57 @@ async function showTrip(seq){
  }
  function search(){
   const q=norm($('#tripSearch').value).replace('№','');
+  $('#tripLabel').textContent=filter==='stop'?'1. Выбери остановку':'Поиск по городу';
+  $('#tripSearch').placeholder=filter==='stop'?'Например, площадь Ленина':'Остановка, станция или № маршрута';
+  const clean=x=>norm(x).replace(/^площадь/,'пл').replace(/^улица/,'ул').replace(/[()]/g,'');
   $('#tripFilters').innerHTML=[['','Все'],['stop','Остановки'],['bus','Автобус'],['tram','Трамвай и СТ'],['trolley','Троллейбус'],['rail','Электрички']].map(([k,n])=>control('filter:'+k,n,filter===k?'on':'')).join('');
-  const pool=list.filter(k=>(!filter||(filter==='stop'?!k.includes('/'):k.startsWith(filter+'/')))&&norm(dict[k]).includes(q));
+  const pool=list.filter(k=>(!filter||(filter==='stop'?!k.includes('/'):k.startsWith(filter+'/')))&&clean(dict[k]).includes(clean(q)));
   const score=k=>route(k)&&norm(dict[k].split(',')[0].split(' ').at(-1))===q?0:norm(dict[k]).startsWith(q)?1:2;
   if(q)pool.sort((a,b)=>score(a)-score(b));
-  const show=q||filter?pool.slice(0,35):['pllenina_a','tram/st','rail/volgograd-1'].filter(exists);
+  const show=!q&&filter==='stop'?['pllenina_a','pllenina_b','zhdv'].filter(exists):pool.slice(0,35);
   $('#tripList').innerHTML=show.map(k=>choose(k,'tripResult')).join('')||'<small>Ничего не найдено</small>'
+ }
+ function linePicker(){
+  const picker=$('#tripPicker');
+  if(!picker||route(current)||rail(current)||!rows.length)return;
+  const families=new Map();
+  rows.forEach(([name,,path],i)=>{
+   const label=name.split(',')[0].trim();
+   const key=path.split('/').slice(0,2).join('/')||label;
+   if(!families.has(key))families.set(key,{label,ids:[]});
+   families.get(key).ids.push(i)
+  });
+  const choices=[...families.values()].sort((a,b)=>a.label.localeCompare(b.label,'ru',{numeric:true}));
+  const index=rows.findIndex(([name,,path])=>targetPath?path===targetPath&&name===targetName:name===targetName);
+  const family=choices.find(x=>x.ids.includes(index));
+  const select=choices.map(({label,ids},i)=>`<option value="${i}" ${ids.includes(index)?'selected':''}>${esc(label)}</option>`).join('');
+  const options=family?.ids.map(i=>`<option value="${i}" ${i===index?'selected':''}>${esc(rows[i][0].split(',').slice(1).join(',').trim()||rows[i][0])}</option>`).join('');
+  picker.innerHTML=`<label>2. Транспорт на остановке
+   <select id="stopRoute"><option value="">Выбери маршрут</option>${select}</select></label>
+   ${family&&family.ids.length>1?`<label>Направление<select id="stopDirection">${options}</select></label>`:''}
+   ${control('allLines',showAll?'Скрыть список':'Все маршруты остановки','link')}`;
+  function selectLine(i){
+   targetName=rows[i]?.[0]||'';targetPath=rows[i]?.[2]||'';showAll=false;
+   linePicker();renderRows()
+  }
+  $('#stopRoute').onchange=e=>{
+   const value=e.target.value;
+   selectLine(value===''?-1:choices[Number(value)].ids[0])
+  };
+  if($('#stopDirection'))$('#stopDirection').onchange=e=>selectLine(Number(e.target.value))
  }
  function renderRows(){
   const box=$('#tripRows');if(!box)return;
   const now=date===catalog.today?vgMinute():0;
   const all=rows.map(([name,times,path],i)=>({name,times,path,i,next:times.filter(t=>toMin(t)>=now)}));
   if(!route(current))all.sort((a,b)=>(a.next[0]||'99').localeCompare(b.next[0]||'99'));
-  box.innerHTML=all.map(({name,times,path,i,next})=>`<div class="tripLine"><b>${esc(name)}</b>
+  const stop=!route(current)&&!rail(current);
+  const view=stop&&!showAll?all.filter(x=>targetPath?x.path===targetPath&&x.name===targetName:x.name===targetName):all;
+  if(stop&&all.length&&!view.length){
+   box.innerHTML=targetName?'<small>На эту дату нет рейсов выбранного направления. Выбери другой маршрут.</small>':'';
+   return
+  }
+  box.innerHTML=view.map(({name,times,path,i,next})=>`<div class="tripLine"><b>${esc(name)}</b>
   <div class="tripTimes">${next.slice(0,4).join(' · ')||'Рейсов больше нет'}</div>
   ${times.length>1?`<details><summary>Все отправления</summary>${times.join(' · ')}</details>`:''}
   ${route(current)&&exists(path)?control('open:'+path,'К остановке','link'):''}
@@ -134,13 +173,13 @@ async function showTrip(seq){
   ${run?control('flip','Сменить направление · '+dir):control('set',cfg.home===k?'Домашняя остановка':'Сделать домашней')}</div>
   <small>${title(date)} · ${train?'Только ежедневные. Особые рейсы смотри в полном расписании.':'По расписанию дня недели, без GPS. Возможны изменения в праздники.'}</small>
   <div class="tripSources">${tripLink(url,train?'Электрички.net':'Кудикина')}${train?tripLink('https://volgogradtransprigorod.ru/novosti-i-sobytiya/izmeneniya-v-raspisanii','Изменения'):tripLink(maps+'transport/?text='+encodeURIComponent(dict[k].split(',')[0]),'На карте')}${run?tripLink('https://kudikina.ru/vlg/'+k+'/online','Онлайн-табло'):''}</div>
-  <div id="tripRows" role="status">Загружаю рейсы…</div>`;
+  <div id="tripPicker"></div><div id="tripRows" role="status">Загружаю рейсы…</div>`;
   try{
    const result=await api('/api/board?'+new URLSearchParams({id:k,date,dir}));
    if(!root.isConnected||id!==boardRequest)return;
    rows=result.rows;if(k===cfg.home)homeRows=rows;
    if(run&&rows.length)box.querySelector('h3').textContent=dict[k].split(',')[0]+' · '+rows[0][0]+' → '+rows.at(-1)[0];
-   renderRows();plan()
+   linePicker();renderRows();plan()
   }catch(err){
    if(root.isConnected&&id===boardRequest)$('#tripRows').innerHTML=esc(err.message)+control('retry','Обновить','link')
   }
@@ -156,15 +195,19 @@ async function showTrip(seq){
   const a=e.target.closest('[data-trip]')?.dataset.trip;if(!a)return;
   const [cmd,key]=a.split(':');
   if(['today','prev','next'].includes(cmd)){
-   tripSelection={key:current,dir};day=cmd==='today'?catalog.today:shift(date,cmd==='prev'?-1:1);
+   tripSelection={key:current,dir,path:targetPath,name:targetName};day=cmd==='today'?catalog.today:shift(date,cmd==='prev'?-1:1);
    return render()
   }
   if(cmd==='filter'||cmd==='find'){
    filter=cmd==='find'?'stop':key;$('#tripSearch').value='';search();$('#tripSearch').focus();return
   }
+  if(cmd==='allLines'){
+   showAll=!showAll;linePicker();renderRows();return
+  }
   if(cmd==='open'||cmd==='home'){
    current=cmd==='home'?cfg.home:key;dir='A';if(!exists(current))return;
-   $('#tripList').innerHTML='';$('#tripSearch').value='';fav();board();$('#tripBoard').scrollIntoView({block:'start'});return
+   targetPath='';targetName=current===cfg.home?cfg.line:'';showAll=false;
+   $('#cityFilters').open=false;filter='stop';$('#tripSearch').value='';search();$('#tripList').innerHTML='';fav();board();$('#tripBoard').scrollIntoView({block:'start'});return
   }
   if(cmd==='flip'||cmd==='retry'){if(cmd==='flip')dir=dir==='A'?'B':'A';return board()}
   if(cmd==='fav'){
@@ -176,6 +219,7 @@ async function showTrip(seq){
    estimate=null;
    const name=cmd==='line'?rows[Number(key)][0]:'';
    cfg.line=cfg.home===current&&name===cfg.line?'':name;
+   if(cmd==='line'&&cfg.line){targetName=name;targetPath=rows[Number(key)][2];showAll=false;linePicker()}
    cfg.home=cmd==='clear'?'':current;homeRows=rows;save();updateHome();renderRows();
    const set=root.querySelector('[data-trip="set"]');if(set)set.textContent=cfg.home===current?'Домашняя остановка':'Сделать домашней';
    if(cmd!=='clear')$('#tripPlan').scrollIntoView({block:'center'});return

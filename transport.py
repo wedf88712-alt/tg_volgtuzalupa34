@@ -39,7 +39,12 @@ def departures(text, key):
         if '/' in key:
             name = re.sub(r'^\d+\)\s*', '', link.get_text(' ', strip=True))
         else:
-            name = link.get('title') or link.get_text(' ', strip=True)
+            direction = link.find_next_sibling('span')
+            name = link.get_text(' ', strip=True)
+            if direction:
+                name += ', ' + direction.get_text(' ', strip=True)
+            else:
+                name = link.get('title') or name
         times = sorted(set(CLOCK.findall(block.get_text(' ', strip=True))))
         if times and name:
             rows.append([name[:170], times, path])
