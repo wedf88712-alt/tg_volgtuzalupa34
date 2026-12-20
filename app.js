@@ -480,13 +480,13 @@ function installRoulette(){
  }catch{}
  const launch=document.createElement('button');
  launch.id='wheelLaunch';launch.title='Рулетка · перетащи, чтобы переместить';
- launch.setAttribute('aria-label','Рулетка 50 на 50');
+ launch.setAttribute('aria-label','Рулетка');
  launch.setAttribute('aria-haspopup','dialog');
  launch.innerHTML=rouletteFace(true)+'<i></i>';
  const game=document.createElement('dialog');
  game.id='roulette';game.setAttribute('aria-labelledby','wheelTitle');
- game.innerHTML='<div class="row"><span class="odds">50 / 50</span><button id="wheelColors">Цвета</button><button class="square" aria-label="Закрыть рулетку" id="wheelClose">×</button></div>'+
-  '<h2 id="wheelTitle">Идти на пары сегодня?</h2>'+
+ game.innerHTML='<div class="row"><button id="wheelColors">Цвета</button><button class="square" aria-label="Закрыть рулетку" id="wheelClose">×</button></div>'+
+  '<h2 id="wheelTitle">Идти на пары сегодня?</h2><p style="font-size:13px;color:var(--muted);margin:-3px auto 14px;text-wrap:balance">Шансы равны. Преподам доступ к шансам закрыт</p>'+
   '<div class="wheelModes" role="group" aria-label="До скольких побед играть">'+[1,3,5].map(n=>'<button data-wins="'+n+'">До '+n+'</button>').join('')+'</div>'+
   '<p id="wheelRule"></p>'+
   '<div class="wheelFrame"><div id="wheelRotor">'+rouletteFace(false)+'</div><i></i></div>'+
@@ -582,6 +582,9 @@ function installRoulette(){
  draw()
 }
 installRoulette();
+
+
+
 
 
 
