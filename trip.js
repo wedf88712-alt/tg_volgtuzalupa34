@@ -16,7 +16,7 @@ function tripLink(url,label){
  return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`
 }
 function refreshTrip(){
- if($('#tripPlan'))tripState?.update()
+ if($('#vehicle'))tripState?.update()
 }
 async function showTrip(seq){
  const date=day||catalog.today, g=group, part=sub;
@@ -33,6 +33,7 @@ async function showTrip(seq){
  let cfg={vehicle:'public',park:10,manual:false,home:'',fav:[],ride:35,walk:5,margin:10,dest:'проспект Ленина, 28',line:''};
  try{Object.assign(cfg,JSON.parse(localStorage.getItem(tripKey())))}catch{}
  const exists=k=>Object.hasOwn(dict,k);
+ Object.assign(cfg,{walk:5,park:10,margin:10,manual:false,dest:'проспект Ленина, 28'});
  const route=k=>/^(bus|tram|trolley)\//.test(k);
  const rail=k=>k.startsWith('rail/');
  const list=Object.keys(dict);
@@ -45,36 +46,27 @@ async function showTrip(seq){
  const control=(name,label,cls='')=>`<button type="button" class="${cls}" data-trip="${esc(name)}">${label}</button>`;
  const maps='https://yandex.ru/maps/38/volgograd/';
  const traffic='ll=44.528339%2C48.71407&z=12&l=map%2Ctrf';
- const field=(k,label,max,min)=>`<label>${label}<input type="number" inputmode="numeric" id="trip-${k}" value="${esc(cfg[k])}" min="${min}" max="${max}" required></label>`;
  main.innerHTML=`<div class="trip">
  <div class="row"><h1>Транспорт</h1>${control('today','Сегодня','link')}</div>
  <div class="row tripdate">${control('prev',icon('prev')+'<span>Назад</span>')}<b>${fmt(date,{weekday:'short'})}, ${title(date)}</b>${control('next','<span>Дальше</span>'+icon('next'))}</div>
- <div class="content"><section class="tripCol">
- <article class="tripBox tripLead">
- <div class="row"><b>Когда выходить?</b>${button('pick',esc(g||'Выбрать группу'),'link')}</div>
  <div id="vehicle" class="tabs"></div>
- <div id="tripPlan" aria-live="polite"></div>
- <div id="tripHome"></div>
- <div class="tripNums travelNums"><div id="walkPrefs">${field('walk','До остановки',120,0)}</div><div id="carPrefs" hidden>${field('park','Парковка',120,0)}</div>${field('margin','Запас до пары',120,0)}</div>
- <small id="tripHint"></small>
- <label class="manualSwitch"><input type="checkbox" id="manualTrip" ${cfg.manual?'checked':''}>Указать время в пути вручную</label>
- <div id="ridePrefs" hidden>${field('ride','Время до корпуса, мин',360,1)}</div>
- 
- <label>Куда ехать<input id="tripDest" maxlength="90" value="${esc(cfg.dest)}" placeholder="Адрес корпуса в Волгограде"></label>
- <div id="tripLinks"></div>
- ${transit.routing&&auth?`<details><summary>Рассчитать от меня до главного корпуса</summary><p>Координаты будут переданы Яндексу через бота для разового расчёта от текущего места до пр. Ленина, 28.</p>${control('transit','Транспорт')}${control('driving','Авто с пробками')}<div id="eta"></div></details>`:''}
- </article>
- <article class="tripBox"><div class="row"><h2>Пробки</h2>${tripLink(maps+'?'+traffic,'На весь экран')}</div>
- <div id="tripMap">${control('map',icon('pin')+'Показать карту Волгограда','primary')}</div>
- <small>Балл пробок виден в правом верхнем углу карты Яндекса.</small>
- <label>Запас на пробки<select id="jamLevel"><option value="">Авто при доступном прогнозе</option>${Array.from({length:11},(_,n)=>'<option value="'+n+'">'+n+' из 10</option>').join('')}</select></label>
- <small>Без прогноза выбери балл с карты. Это примерный запас на 15 минут, а не замер задержки на маршруте.</small></article>
- </section><section class="tripCol"><article class="tripBox">
- <h2>Отправления</h2><label for="tripSearch" id="tripLabel">1. Выбери остановку</label>
+ <div class="content tripLayout"><section class="tripCol">
+ <article class="tripBox tripLead">
+ <label for="tripSearch" id="tripLabel">1. Выбери остановку</label>
  <input id="tripSearch" type="search" placeholder="Остановка, станция или № маршрута" aria-label="Поиск транспорта">
  <details id="cityFilters"><summary>Поиск по всему городу</summary><div id="tripFilters" class="tripChips"></div></details>
  <div id="tripFav" class="tripChips"></div><div id="tripList"></div>
- <div id="tripBoard"></div></article>
+ </article>
+ <div id="tripBoard"></div>
+ </section><section class="tripCol">
+ <article class="tripBox"><div class="row"><b>До главного корпуса</b>${button('pick',esc(g||'Выбрать группу'),'link')}</div>
+ <div id="tripHome"></div><div id="tripLinks"></div>
+ <small id="tripHint"></small></article>
+ <article class="tripBox"><div class="row"><h2>Пробки</h2>${tripLink(maps+'?'+traffic,'На весь экран')}</div>
+ <div id="tripMap">${control('map',icon('pin')+'Показать карту Волгограда','primary')}</div>
+ <small>Балл пробок виден в правом верхнем углу карты Яндекса.</small>
+ <label>Запас на пробки<select id="jamLevel"><option value="">Без поправки, если нет прогноза</option>${Array.from({length:11},(_,n)=>'<option value="'+n+'">'+n+' из 10</option>').join('')}</select></label>
+ <small>Можно выбрать балл с карты. Расчёт с примерным запасом действует 15 минут.</small></article>
  <small>Время Волгограда · избранное и настройки хранятся на этом устройстве.</small></section></div></div>`;
  const root=main.querySelector('.trip');
  const home=()=>cfg.home?dict[cfg.home]:'';
@@ -84,9 +76,7 @@ async function showTrip(seq){
  const firstClass=()=>tripPlan(items,part,0,0,0)?.first;
  function showMode(){
   $('#vehicle').innerHTML=control('public','Транспорт',!isCar()?'on':'')+control('car','На машине',isCar()?'on':'');
-  $('#carPrefs').hidden=!isCar();
-  $('#walkPrefs').hidden=isCar();
-  $('#tripHint').textContent=isCar()?'Парковка включает пеший путь до аудитории. Все значения в минутах.':'Укажи минуты до остановки и запас до пары. Дорогу от остановки до главного корпуса посчитаем автоматически.';
+  $('#tripHint').textContent=isCar()?'Заложено 10 мин на парковку и проход, ещё 10 мин до пары.':'Для расчёта выхода заложено 5 мин до остановки и 10 мин запаса до пары.';
   if(isCar()&&!$('#tripMap iframe'))loadMap()
  }
  function loadMap(){
@@ -102,7 +92,7 @@ async function showTrip(seq){
   if(!minutes)return '';
   if(liveDelay)return 'Поправка по автодорогам · '+(liveDelay.source==='realtime'?'пробки сейчас':'прогноз Яндекса')+' +'+liveDelay.extra+' мин';
   if(jam!==null)return `Запас по выбранному баллу ${jam}/10 · +${extra(minutes)} мин`;
-  return 'Без учёта пробок · укажи балл с карты для запаса'
+  return 'без данных о пробках'
  }
  function alternatives(){
   if(!travel?.options)return [];
@@ -123,16 +113,16 @@ async function showTrip(seq){
    const result=await api((isCar()?'/api/drive?':'/api/journey?')+new URLSearchParams({id:stop,date,line}));
    if(!valid())return;
    travel=result;plan();links();
-   const first=firstClass(),best=recommended();
-   if(!auth||!transit.routing||!first||jam!==null||(!isCar()&&(!best?.road||best.via)))return;
-   const when=isCar()?toMin(first.start)-cfg.margin-cfg.park-result.minutes:best.depart;
+   const first=firstClass(),near=nextRun(),closest=near&&alternatives().find(x=>x.depart===toMin(near)),best=closest||recommended();
+   if(!auth||!transit.routing||jam!==null||(!isCar()&&(!best?.road||best.via)))return;
+   const when=isCar()?(first?toMin(first.start)-cfg.margin-cfg.park-result.minutes:vgMinute()):best.depart;
    if(when<0||date<catalog.today||date===catalog.today&&when<vgMinute())return;
    const data={auth,mode:isCar()?'car':'delay',stop,path:best?.path,dest:best?.dest,when:date+'T'+clock(when)};
    const r=await api('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).catch(()=>null);
    if(!r||!valid()||jam!==null)return;
    if(isCar()&&['forecast','realtime'].includes(r.traffic))liveDelay={source:r.traffic,extra:Math.max(0,r.minutes-result.minutes)};
    else if(!isCar())liveDelay=r;
-   if(!isCar()&&liveDelay&&recommended()?.path!==best.path)liveDelay=null;
+   if(!isCar()&&liveDelay&&recommended()&&recommended().path!==best.path)liveDelay=null;
    if(liveDelay)liveDelay.at=Date.now();
    plan()
   }catch(err){
@@ -184,33 +174,59 @@ async function showTrip(seq){
   const base=maps+'?rtext='+encodeURIComponent(from+'~Волгоград, '+dest)+'&rtt=';
   $('#tripLinks').innerHTML=tripLink(base+'mt','Маршруты до корпуса')+tripLink(base+'auto&l=map%2Ctrf','Автомаршрут')+(isCar()?'<small>От остановки · OSRM / © '+tripLink('https://www.openstreetmap.org/copyright','OpenStreetMap')+' '+tripLink('https://www.openstreetmap.org/fixthemap','Исправить карту')+'</small>':'')
  }
- function plan(){
-  drawPlan();
-  const mini=$('#stopSummary');
-  if(mini)mini.innerHTML=current===source?$('#tripPlan').innerHTML+control('toPlan','Настроить поездку','link'):''
+ function selectedRow(){
+  return rows.find(([name,,path])=>name===targetName&&(!targetPath||path===targetPath))
  }
- function drawPlan(){
-  const box=$('#tripPlan');
-  const manual=cfg.manual||!defaultDest();
-  $('#ridePrefs').hidden=!manual;
-  if(![isCar()?'park':'walk','margin',...(manual?['ride']:[])].every(k=>$('#trip-'+k).validity.valid)){box.textContent='Проверь время и запас';return}
+ function nextRun(){
+  if(!targetName||isCar())return null;
+  const times=selectedRow()?.[1]||[];
+  const now=date===catalog.today?vgMinute():0;
+  return date<catalog.today?null:times.find(t=>toMin(t)>=now)
+ }
+ function routeAverage(){
+  if(!travel?.options?.length||!targetName||isCar())return null;
+  const t=nextRun(),focus=t?toMin(t):null;
+  const samples=travel.options.filter(x=>!targetPath||x.path===targetPath);
+  const ref=samples.filter(x=>focus===null||x.depart===focus).sort((a,b)=>(a.arrive-a.depart+a.foot)-(b.arrive-b.depart+b.foot))[0]||samples[0];
+  if(!ref)return null;
+  const same=samples.filter(x=>x.dest===ref.dest&&x.path===ref.path&&x.via===ref.via&&x.second===ref.second);
+  const local=same.filter(x=>focus!==null&&Math.abs(x.depart-focus)<=60);
+  const use=local.length>=2?local:same;
+  const avg=Math.round(use.reduce((v,x)=>v+x.arrive-x.depart+extra(x.road),0)/use.length);
+  return {avg,ref,count:use.length,near:local.length>=2}
+ }
+ function arrivalCard(){
+  const el=$('#arrival');if(!el)return;
+  const row=selectedRow();
+  if(!row||isCar()||route(current)||showAll){el.innerHTML='';return}
+  const t=nextRun(),delta=t?toMin(t)-vgMinute():0;
+  const when=date<catalog.today?'Дата прошла':!t?'Рейсов больше нет':date!==catalog.today?'Первый рейс':delta===0?'Сейчас':'Через '+delta+' мин';
+  const info=routeAverage();
+  const next=t?row[1].filter(x=>x>t).slice(0,3):[];
+  let summary='';
+  if(info){
+   const {avg,ref,count,near}=info;
+   summary=`<div class="duration"><span>${count===1?'В пути': 'В среднем в пути'}</span><b>≈ ${avg} мин</b></div>
+    <small>До ${esc(dict[ref.dest])}${ref.via?' с пересадкой на '+esc(dict[ref.via]):''} · затем ${ref.foot} мин пешком до ВолгГТУ</small>
+    <small>${count>1?(near?'Рейсы в пределах часа':'За день')+' · '+count+' по расписанию':'Один рейс по расписанию'}${ref.road?' · '+esc(jamText(ref.road)):''}</small>`
+  }else if(travel?.pending)summary='<small>Считаю время поездки…</small>';
+  el.innerHTML=`<div class="nextStop"><small>${esc(row[0])}</small>
+    <div class="duration"><span>${when}</span>${t?`<strong>${t}</strong>`:''}</div>
+    <small>На остановке по расписанию · без GPS</small>
+    ${next.length?`<small>Затем ${next.join(' · ')}</small>`:''}${summary}</div>`
+ }
+ function plan(){
+  const box=$('#tripPlan');if(!box)return;
+  arrivalCard();
+  if(route(current)||!source||source!==current){box.innerHTML='';return}
   if(error){box.textContent='Не удалось получить пары';return}
-  if(automatic(box))return;
-  if(!manual&&(!estimate||Date.now()-estimate.at>=300000)){box.textContent='Выбери остановку, чтобы рассчитать дорогу до главного корпуса';return}
-  if(!g||error){box.textContent=error?'Не удалось получить пары':'Выбери группу для расчёта';return}
-  
-  const line=!isCar()&&(source===current?rows:homeRows)?.find(x=>x[0]===travelLine);
-  const auto=estimate&&Date.now()-estimate.at<300000&&date===catalog.today&&cfg.dest==='проспект Ленина, 28';
-  const p=tripPlan(items,part,auto?estimate.minutes:cfg.ride+extra(cfg.ride),isCar()?cfg.park:auto?0:cfg.walk,cfg.margin,auto?null:line?.[1]);
-  if(!p){box.textContent='На эту дату в расписании нет пар'+(part?' для подгруппы '+part:'');return}
-  const diff=(Date.parse(date)-Date.parse(catalog.today))/86400000*1440;
-  const left=diff+p.leave-vgMinute();
-  const passed=diff+toMin(p.first.start)<=vgMinute();
-  let note=auto?'От текущего места · '+estimate.minutes+' мин':line?(p.bus?'Рейс в '+p.bus+' · '+line[0]:'Нет подходящего рейса. Проверь другой маршрут.'):'Вручную · '+jamText(cfg.ride);
-  const warn=passed?'Первая пара уже началась':left<0?(p.bus&&diff+toMin(p.bus)<vgMinute()?'Рейс по расписанию уже ушёл. Проверь другие варианты.':'По расчёту уже пора выходить'):left<=60?'До выхода '+left+' мин':'';
-  box.innerHTML=`<small>${part?part+' подгр. · ':''}${esc(p.first.start)} · ${esc(short(p.first.title))} ${esc(p.first.room||'')}</small>
-  ${!auto&&line&&!p.bus?'':`<strong>${passed?'Выход был':'Выйти'} в ${clock(p.leave)}${p.leave<0?' накануне':''}</strong>`}
-  <small>${esc(note)}</small>${warn&&(auto||!line||p.bus)?`<b class="tripWarn">${warn}</b>`:''}`
+  if(!isCar()&&selectedRow()&&travel?.options?.length&&(!firstClass()||date<catalog.today||date===catalog.today&&toMin(firstClass().start)<=vgMinute())){box.innerHTML='';return}
+  if(!isCar()&&!targetName&&!travel?.walk){
+   box.innerHTML=travel?.pending?'<small>Подбираю рейс к первой паре…</small>':'';
+   if(!firstClass()||!recommended())return
+  }
+  automatic(box)
+  if(firstClass()&&box.innerHTML)box.insertAdjacentHTML("afterbegin","<b>К первой паре</b>");
  }
  function updateHome(){
   $('#tripHome').innerHTML=cfg.home?`<div class="row">${control('home',icon('pin',16)+esc(home()),'link')}${control('clear','Убрать','link')}</div>`:
@@ -235,11 +251,12 @@ async function showTrip(seq){
  }
  function linePicker(){
   const picker=$('#tripPicker');
-  if(!picker||route(current)||rail(current)||!rows.length)return;
+  if(!picker||route(current)||!rows.length)return;
+  if(isCar()){picker.innerHTML='';return}
   const families=new Map();
   rows.forEach(([name,,path],i)=>{
    const label=name.split(',')[0].trim();
-   const key=path.split('/').slice(0,2).join('/')||label;
+   const key=path.split('/').slice(0,2).join('/')||name;
    if(!families.has(key))families.set(key,{label,ids:[]});
    families.get(key).ids.push(i)
   });
@@ -251,9 +268,10 @@ async function showTrip(seq){
   picker.innerHTML=`<label>2. Транспорт на остановке
    <select id="stopRoute"><option value="">Выбери маршрут</option>${select}</select></label>
    ${family&&family.ids.length>1?`<label>Направление<select id="stopDirection">${options}</select></label>`:''}
-   ${control('allLines',showAll?'Скрыть список':'Все маршруты остановки','link')}`;
+   `;
   function selectLine(i){
    targetName=rows[i]?.[0]||'';targetPath=rows[i]?.[2]||'';showAll=false;
+   const toggle=root.querySelector('[data-trip="allLines"]');if(toggle)toggle.textContent='Все маршруты остановки';
    linePicker();renderRows();calculate(current,targetName)
   }
   $('#stopRoute').onchange=e=>{
@@ -267,10 +285,16 @@ async function showTrip(seq){
   const now=date===catalog.today?vgMinute():0;
   const all=rows.map(([name,times,path],i)=>({name,times,path,i,next:times.filter(t=>toMin(t)>=now)}));
   if(!route(current))all.sort((a,b)=>(a.next[0]||'99').localeCompare(b.next[0]||'99'));
-  const stop=!route(current)&&!rail(current);
+  if(isCar()&&!route(current)){box.innerHTML='';return}
+  const stop=!route(current);
   const view=stop&&!showAll?all.filter(x=>targetPath?x.path===targetPath&&x.name===targetName:x.name===targetName):all;
   if(stop&&all.length&&!view.length){
    box.innerHTML=targetName?'<small>На эту дату нет рейсов выбранного направления. Выбери другой маршрут.</small>':'';
+   return
+  }
+  if(stop&&!showAll&&view.length){
+   const {i,name,times}=view[0];
+   box.innerHTML='<details><summary>Все рейсы на день</summary>'+times.join(' · ')+'</details>'+control('line:'+i,cfg.home===current&&cfg.line===name?'Убрать из сохранённых':'Сохранить для первой пары','link');
    return
   }
   box.innerHTML=view.map(({name,times,path,i,next})=>`<div class="tripLine"><b>${esc(name)}</b>
@@ -282,15 +306,19 @@ async function showTrip(seq){
  async function board(){
   const id=++boardRequest,k=current;
   if(!k)return;
-  if(!route(k))calculate(k,targetName);
+  rows=[];travel=null;travelSeq++;source='';
   const box=$('#tripBoard'), train=rail(k),run=route(k);
   const url=train?'https://volgograd.elektrichki.net/raspisanie/'+k.slice(5)+'/':'https://kudikina.ru/vlg/'+k+(run?'/'+dir:'')+'?d='+new Date(date).getUTCDay();
-  rows=[];
-  box.innerHTML=`<h3>${esc(dict[k])}</h3><div class="tripChips">${control('fav',cfg.fav.includes(k)?'Из избранного':'+ В избранное')}
+  box.innerHTML=`<article class="tripBox routeCard"><div class="row"><h3>${esc(dict[k])}</h3>${control('find','Изменить','link')}</div>
+  <div id="tripPicker"></div><div id="arrival" aria-live="polite"></div><div id="tripPlan"></div>
+  <div id="tripRows" role="status">Загружаю рейсы…</div>
+  <div class="tripChips">${control('fav',cfg.fav.includes(k)?'Из избранного':'+ В избранное')}
+  ${!isCar()&&!run?control('allLines','Все маршруты остановки','link'):''}
   ${run?control('flip','Сменить направление · '+dir):control('set',cfg.home===k?'Домашняя остановка':'Сделать домашней')}</div>
   <small>${title(date)} · ${train?'Только ежедневные. Особые рейсы смотри в полном расписании.':'По расписанию дня недели, без GPS. Возможны изменения в праздники.'}</small>
   <div class="tripSources">${tripLink(url,train?'Электрички.net':'Кудикина')}${train?tripLink('https://volgogradtransprigorod.ru/novosti-i-sobytiya/izmeneniya-v-raspisanii','Изменения'):tripLink(maps+'transport/?text='+encodeURIComponent(dict[k].split(',')[0]),'На карте')}${run?tripLink('https://kudikina.ru/vlg/'+k+'/online','Онлайн-табло'):''}</div>
-  <div id="tripPicker"></div><div id="stopSummary"></div><div id="tripRows" role="status">Загружаю рейсы…</div>`;
+  </article>`;
+  if(!run)calculate(k,targetName);else links();
   try{
    const result=await api('/api/board?'+new URLSearchParams({id:k,date,dir}));
    if(!root.isConnected||id!==boardRequest)return;
@@ -303,20 +331,14 @@ async function showTrip(seq){
  }
  tripState={update(){if(jam!==null&&Date.now()-jamAt>900000){jam=null;$('#jamLevel').value=''}if(liveDelay&&Date.now()-liveDelay.at>300000){liveDelay=null;calculate(source,travelLine)}plan();if(rows.length&&!root.querySelector('details[open]'))renderRows()}};
  $('#tripSearch').oninput=search;
- $('#tripDest').oninput=e=>{estimate=null;cfg.dest=e.target.value;links();save();calculate(source,travelLine)};
- $('#manualTrip').onchange=e=>{cfg.manual=e.target.checked;save();calculate(source,travelLine)};
  $('#jamLevel').onchange=e=>{jam=e.target.value===''?null:Number(e.target.value);jamAt=Date.now();liveDelay=null;if(jam===null)calculate(source,travelLine);else plan()};
- for(const k of ['walk','ride','margin','park'])$('#trip-'+k).oninput=e=>{
-  if(e.target.validity.valid){cfg[k]=Number(e.target.value);save()}
-  estimate=null;plan()
- };
  root.onclick=async e=>{
   const a=e.target.closest('[data-trip]')?.dataset.trip;if(!a)return;
   const [cmd,key]=a.split(':');
-  if(cmd==='toPlan')return $('#vehicle').scrollIntoView({block:'start'});
-  if(cmd==='recalc'||cmd==='anyLine')return calculate(source,cmd==='anyLine'?'':travelLine);
+  if(cmd==='recalc')return calculate(source,travelLine);
+  if(cmd==='anyLine'){targetName='';targetPath='';linePicker();renderRows();return calculate(current,'')}
   if(cmd==='car'||cmd==='public'){
-   cfg.vehicle=cmd;save();showMode();return calculate(source||cfg.home,travelLine)
+   cfg.vehicle=cmd;save();showMode();return board()
   }
   if(['today','prev','next'].includes(cmd)){
    tripSelection={key:current,dir,path:targetPath,name:targetName};day=cmd==='today'?catalog.today:shift(date,cmd==='prev'?-1:1);
@@ -326,12 +348,12 @@ async function showTrip(seq){
    filter=cmd==='find'?'stop':key;$('#tripSearch').value='';search();$('#tripSearch').focus();return
   }
   if(cmd==='allLines'){
-   showAll=!showAll;linePicker();renderRows();return
+   showAll=!showAll;e.target.textContent=showAll?'Скрыть список':'Все маршруты остановки';linePicker();renderRows();plan();return
   }
   if(cmd==='open'||cmd==='home'){
    current=cmd==='home'?cfg.home:key;dir='A';if(!exists(current))return;
    targetPath='';targetName=current===cfg.home?cfg.line:'';showAll=false;
-   $('#cityFilters').open=false;filter='stop';$('#tripSearch').value='';search();$('#tripList').innerHTML='';fav();board();$('#tripBoard').scrollIntoView({block:'start'});return
+   $('#cityFilters').open=false;filter='stop';$('#tripSearch').value='';search();$('#tripList').innerHTML='';fav();board();$('.tripLead').scrollIntoView({block:'start'});return
   }
   if(cmd==='flip'||cmd==='retry'){if(cmd==='flip')dir=dir==='A'?'B':'A';return board()}
   if(cmd==='fav'){
@@ -344,39 +366,16 @@ async function showTrip(seq){
    const name=cmd==='line'?rows[Number(key)][0]:cmd==='set'?targetName:'';
    cfg.line=cmd==='line'&&cfg.home===current&&name===cfg.line?'':name;
    if(cmd==='line'&&cfg.line){targetName=name;targetPath=rows[Number(key)][2];showAll=false;linePicker()}
-   cfg.home=cmd==='clear'?'':current;homeRows=rows;save();updateHome();renderRows();calculate(cfg.home,cfg.line);
+   cfg.home=cmd==='clear'?'':current;homeRows=rows;save();updateHome();renderRows();if(current&&!route(current))calculate(current,targetName);
    const set=root.querySelector('[data-trip="set"]');if(set)set.textContent=cfg.home===current?'Домашняя остановка':'Сделать домашней';
-   if(cmd!=='clear')$('#tripPlan').scrollIntoView({block:'center'});return
+   if(cmd!=='clear'&&$('#tripPlan'))$('#tripPlan').scrollIntoView({block:'center'});return
   }
   if(cmd==='map'){
    $('#tripMap').innerHTML=`<iframe title="Пробки в Волгограде" referrerpolicy="no-referrer" src="https://yandex.ru/map-widget/v1/?${traffic}"></iframe>`;return
   }
-  if(cmd==='driving'||cmd==='transit'){
-   const eta=$('#eta');
-   if(date!==catalog.today||cfg.dest!=='проспект Ленина, 28'){eta.textContent='Доступно на сегодня для проспекта Ленина, 28';return}
-   eta.textContent='Определяю время в пути…';
-   try{
-    const {coords}=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{timeout:10000}));
-    if(!root.isConnected)return;
-    const r=await api('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth,lat:+coords.latitude.toFixed(4),lon:+coords.longitude.toFixed(4),mode:cmd})});
-    if(!root.isConnected)return;
-    estimate={...r,at:Date.now()};
-    eta.textContent=(cmd==='driving'&&r.traffic==='realtime'?'С пробками':'Прогноз')+' · '+r.minutes+' мин · Яндекс Карты. Расчёт на 5 минут.'+(r.minutes>cfg.walk+cfg.ride?' Дольше обычного на '+(r.minutes-cfg.walk-cfg.ride)+' мин.':'');
-    plan()
-   }catch(err){eta.textContent=err instanceof Error&&!err.code?err.message:'Геопозиция недоступна. Укажи минуты вручную.'}
-  }
  };
- showMode();fav();search();updateHome();board();if(route(current)&&cfg.home)calculate(cfg.home,cfg.line);
- if(cfg.home&&current!==cfg.home&&cfg.line){
-  try{
-   const data=await api('/api/board?'+new URLSearchParams({id:cfg.home,date}));
-   if(root.isConnected&&cfg.home!==current){homeRows=data.rows;plan()}
-  }catch{}
- }
+  showMode();fav();search();if(current)$('#tripList').innerHTML='';updateHome();board();
 }
-
-
-
 let skyData,skyFetched=0;
 function condition(c,mm){
  if(c>=95)return 'Гроза';

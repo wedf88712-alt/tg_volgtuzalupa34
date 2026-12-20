@@ -270,3 +270,20 @@ nav button.on{border-radius:14px}
 .trip #jamLevel{margin-top:6px;color:var(--ink);font-size:15px}
 @media(max-width:430px){.brand{flex-shrink:1;min-width:0}.tools{flex-shrink:0}.tools #pick{max-width:32vw}#weather{font-size:11px;max-width:112px}.brand .wordmark{width:44px}}
 @media(max-width:350px){.tools #pick{max-width:28vw}.brand .wordmark{width:37px}#weather{font-size:10px}}
+
+.tripLayout{margin-top:14px}
+.tripLead{scroll-margin:10px}
+.trip #tripLabel{font-size:16px;margin:0}
+.trip #tripList:empty,.trip #tripFav:empty,.trip #arrival:empty,.trip #tripPlan:empty,.trip #tripRows:empty,.trip #tripPicker:empty,.trip #tripBoard:empty{display:none}
+.trip #tripPicker{margin:0;padding:0;background:transparent}
+.trip #tripPicker label{font-size:15px}
+.trip #tripPicker select{background:var(--bg)}
+.routeCard h3{margin:0;max-width:70%}
+.nextStop{padding:16px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(140deg,var(--wash),var(--paper));display:grid;gap:6px}
+.nextStop .duration{display:flex;align-items:center;justify-content:space-between;font-size:15px;gap:8px;flex-wrap:wrap;font-weight:600}
+.nextStop .duration strong{font-variant-numeric:tabular-nums;font-size:34px;margin:0}
+.nextStop .duration b{color:var(--blue);font-size:19px}
+.nextStop .duration~.duration{border-top:1px solid var(--line);margin-top:6px;padding-top:12px}
+.routeCard #tripPlan{padding:10px 0;border-top:1px solid var(--line)}
+.routeCard #tripPlan strong{font-size:21px}
+@media(min-width:730px){.trip .tripLayout{grid-template-columns:1.13fr 1fr}}

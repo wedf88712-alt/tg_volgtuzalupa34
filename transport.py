@@ -265,7 +265,7 @@ def mount(app, now, identify, token):
                     drives.popitem(last=False)
                 return web.json_response(value)
             except (TimeoutError,ClientError,KeyError,ValueError,TypeError,IndexError):
-                raise web.HTTPServiceUnavailable(text='Не удалось построить автомаршрут. Выбери соседнюю остановку или введи время вручную.')
+                raise web.HTTPServiceUnavailable(text='Не удалось построить автомаршрут. Выбери соседнюю остановку или открой карту.')
     app.router.add_get('/api/drive',drive)
 
 
@@ -422,7 +422,7 @@ def mount(app, now, identify, token):
                 raise ValueError()
             return web.json_response(dict(minutes=math.ceil(seconds/60), traffic=value.get('traffic_type')))
         except (TimeoutError, ClientError, KeyError, TypeError, ValueError):
-            raise web.HTTPBadGateway(text='Нет прогноза. Укажи время в пути вручную.')
+            raise web.HTTPBadGateway(text='Нет прогноза. Проверь карту.')
 
     app.router.add_get('/api/transport', index)
     app.router.add_get('/api/board', board)
