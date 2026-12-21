@@ -287,3 +287,25 @@ nav button.on{border-radius:14px}
 .routeCard #tripPlan{padding:10px 0;border-top:1px solid var(--line)}
 .routeCard #tripPlan strong{font-size:21px}
 @media(min-width:730px){.trip .tripLayout{grid-template-columns:1.13fr 1fr}}
+.simpleTrip{max-width:620px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.simpleTrip [hidden],.simpleTrip #tripBoard:empty{display:none!important}
+.simpleTrip .dateStep button{padding:7px;min-height:36px}
+.dateStep span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.simpleTrip #vehicle{margin:0}
+.simpleTrip details.tripBox{display:block;padding:13px 16px}
+.simpleTrip summary{cursor:pointer;display:list-item;list-style-position:inside}
+.simpleTrip details[open]>summary{margin-bottom:10px}
+.simpleTrip #tripPicker{margin:0}
+.simpleTrip #roadScore{display:flex;align-items:center;justify-content:space-between;gap:8px;background:linear-gradient(120deg,var(--wash),var(--paper))}
+.simpleTrip #roadScore strong{display:block;margin:3px 0;font-size:30px}
+.scoreScale{text-align:right}
+.scoreScale>div{display:flex;gap:3px;justify-content:flex-end}
+.scoreScale i{height:20px;width:clamp(6px,1.9vw,11px);background:var(--line);border-radius:4px}
+.scoreScale i.filled{background:var(--scoreColor)}
+.simpleTrip .routeActions .tripChips{margin:10px 0}
+.simpleTrip .routeCard h3{margin:0}
+.simpleTrip #tripPlan:empty{display:none}
+.simpleTrip #tripLabel{margin:0}
+.simpleTrip .tripLead{gap:9px}
+.simpleTrip .row h1{font-size:22px}
+@media(max-width:365px){.simpleTrip .dateStep{gap:2px}.simpleTrip .dateStep button{padding:4px}.simpleTrip .row h1{font-size:19px}}

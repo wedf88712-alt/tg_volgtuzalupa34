@@ -269,6 +269,39 @@ def mount(app, now, identify, token):
     app.router.add_get('/api/drive',drive)
 
 
+    # City-wide score shown by Yandex Maps for Volgograd (region 38).
+    traffic_lock = asyncio.Lock()
+    traffic_cache = {}
+
+    async def traffic_score(req):
+        async with traffic_lock:
+            if time.monotonic() >= traffic_cache.get('retry', 0):
+                traffic_cache['retry'] = time.monotonic() + 45
+                try:
+                    async with clients[0].get(
+                        'https://api-maps.yandex.ru/services/traffic/v1/info?format=js',
+                        timeout=ClientTimeout(total=5), allow_redirects=False,
+                    ) as response:
+                        if response.status != 200:
+                            raise ValueError()
+                        data = await response.json(content_type=None)
+                    item = next((r for r in data['regions'] if str(r['regionId']) == '38'), None)
+                    if item and re.fullmatch(r'(?:[0-9]|10)', str(item.get('level'))):
+                        observed = datetime.fromisoformat(item['isotime'])
+                        age = time.time() - observed.timestamp()
+                        if observed.tzinfo and -90 <= age <= 600:
+                            traffic_cache.update(score=int(item['level']), timestamp=observed.timestamp(),
+                                                 retry=time.monotonic()+120)
+                except (ClientError, TimeoutError, KeyError, ValueError, TypeError, AttributeError):
+                    pass
+        stamp = traffic_cache.get('timestamp', 0)
+        if time.time() - stamp > 600:
+            raise web.HTTPServiceUnavailable(text='Нет свежего балла пробок')
+        return web.json_response(dict(level=traffic_cache['score'], observed=stamp))
+
+    app.router.add_get('/api/traffic', traffic_score)
+
+
     wx_lock = asyncio.Lock()
     wx = {}
     async def weather(req):
