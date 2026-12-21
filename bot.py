@@ -2081,14 +2081,29 @@ async def send_long_message(bot, chat_id, text, reply_markup=None, users=None, u
     return [mid]
 
 
+WELCOME = (
+    "🎓 <b>Привет! Это расписание ВолгГТУ</b>\n\n"
+    "Во сколько первая пара? В какой аудитории? Когда выходить из дома? "
+    "Всё это можно проверить в Mini App.\n\n"
+    "Там же — экзамены, заметки, поиск преподавателей и общий чат.\n\n"
+    "<b>Открой Mini App и выбери свою группу.</b> "
+    "В следующий раз расписание откроется сразу.\n\n"
+    "Меню в чате — /menu"
+)
+
+
 async def start_cmd(update, context):
-    await menu_cmd(update, context)
+    await menu_cmd(update, context, first_start=True)
 
 
-async def menu_cmd(update, context):
+async def menu_cmd(update, context, *, first_start=False):
     users = await db(store.users, str(update.effective_user.id))
     uid = str(update.effective_user.id)
     chat_id = update.effective_chat.id
+    previous = users.get(uid, {})
+    welcome = (first_start and update.effective_chat.type == "private"
+               and not previous.get("welcome_seen") and not previous.get("group")
+               and str(previous.get("chat_id")) != uid)
     rec = get_user_record(users, uid, chat_id)
     if not update.callback_query:
         rec["last_bot_message_ids"] = []
@@ -2096,6 +2111,13 @@ async def menu_cmd(update, context):
     rec.pop("input_mode", None)
     if update.message:
         await delete_message_safe(context.bot, chat_id, update.message.message_id)
+    if welcome:
+        rec["welcome_seen"] = True
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+            "Открыть Mini App  ↗", web_app=WebAppInfo(mini.URL)
+        )]])
+        await send_long_message(context.bot, chat_id, WELCOME, kb, users, uid, rec)
+        return
     text, kb = home_screen(context.bot_data["parsed"], rec, datetime.now(TZ))
     await send_long_message(context.bot, chat_id, text, kb, users, uid, rec)
 

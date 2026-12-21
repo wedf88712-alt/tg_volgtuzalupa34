@@ -294,6 +294,30 @@ def create_app(info, b, bot=None):
     return app
 
 
+INTRO = (
+    "🎓 Расписание ВолгГТУ в Telegram\n\n"
+    "Пары, аудитории, экзамены и дорога до университета — в одном Mini App.\n\n"
+    "Нажми «Запустить», затем «Открыть Mini App» и выбери свою группу."
+)
+
+
+async def install_intro(bot, b):
+    # Publish once, preserving later edits in BotFather.
+    for lang in ("", "ru"):
+        key = "welcome_description_v1_" + (lang or "default")
+        try:
+            if await b.db(b.store.get, key):
+                continue
+            opts = {"language_code":lang} if lang else {}
+            if (await bot.get_my_description(**opts)).description != INTRO:
+                await bot.set_my_description(description=INTRO, **opts)
+            if (await bot.get_my_description(**opts)).description == INTRO:
+                await b.db(b.store.put, key, True)
+                print("Mini App · описание подтверждено " + (lang or "default"), flush=True)
+        except Exception as exc:
+            logging.warning("Не удалось обновить описание бота (%s)", type(exc).__name__)
+
+
 async def start(app, b):
     runner = web.AppRunner(create_app(app.bot_data, b, app.bot), access_log=None)
     await runner.setup()
@@ -302,13 +326,17 @@ async def start(app, b):
     print("Mini App · сервер запущен", flush=True)
     try:
         await app.bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="Расписание", web_app=WebAppInfo(URL))
+            menu_button=MenuButtonWebApp(text="Mini App", web_app=WebAppInfo(URL))
         )
         print("Mini App · кнопка Telegram установлена", flush=True)
     except TelegramError as exc:
         logging.warning("Не установлена кнопка Mini App: %s", type(exc).__name__)
 
 
+    await install_intro(app.bot, b)
+
+
 async def stop(app):
     if runner := app.bot_data.get("web_runner"):
         await runner.cleanup()
+

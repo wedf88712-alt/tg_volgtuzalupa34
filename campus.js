@@ -11,7 +11,7 @@ function showCampus(seq){
  const status=msg=>{err.textContent=msg};
  if(!auth){
   form.remove();own.remove();
-  feed.innerHTML=blank('chat','Открой чат через Telegram','<p>Запусти бота и нажми «Расписание» в личном чате.</p><a class="btn primary" href="https://t.me/VLGTUzalupa_bot">Открыть бота</a>');
+  feed.innerHTML=blank('chat','Открой чат через Telegram','<p>Запусти бота и нажми «Mini App» в личном чате.</p><a class="btn primary" href="https://t.me/VLGTUzalupa_bot">Открыть бота</a>');
   return
  }
  let state,loading=false;
