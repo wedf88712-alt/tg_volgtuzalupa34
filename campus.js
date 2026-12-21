@@ -24,9 +24,43 @@ function showCampus(seq){
   for(let i=0,j=0;i<bytes.length;){for(let c=0;c<3;c++)img.data[j++]=bytes.charCodeAt(i++);img.data[j++]=255}
   ctx.putImageData(img,0,0);return node
  }
+ function archive(){
+  if(!state?.owner)return;
+  $('#modalTitle').textContent='Удалённые сообщения';
+  $('#body').innerHTML=`<small>Только для владельца · за последние 7 дней · время Волгограда</small><div class="stack" id="removedList"></div><button class="link" id="loadOlder">Загрузить ещё</button><small id="archiveError"></small>`;
+  const list=$('#removedList'),more=$('#loadOlder'),warning=$('#archiveError');
+  dlg.showModal();
+  const stamp=t=>new Date(t*1000).toLocaleString('ru-RU',{timeZone:'Europe/Volgograd',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  let before=null;
+  more.onclick=async()=>{
+   more.disabled=true;more.textContent='Загружаю…';warning.textContent='';
+   try{
+    const r=await call('archive',{before});
+    if(!list.isConnected||!dlg.open)return;
+    for(const [id,nick,tag,body,sent,deleted,byOwner] of r.rows){
+     const card=document.createElement('article');
+     card.className='campusText';
+     card.style.cssText='border-bottom:1px solid var(--line);padding:12px 0';
+     card.innerHTML=`<b dir="auto">${esc(nick)}</b> <small>#${tag.slice(-6)}</small><p dir="auto">${esc(body)}</p><small>Отправлено ${stamp(sent)}<br>Удалено ${stamp(deleted)} · ${byOwner?'владельцем':'автором'}</small>`;
+     list.append(card);before=id
+    }
+    if(!list.childElementCount)list.innerHTML='<p>За неделю удалённых сообщений нет.</p>';
+    if(!r.more)more.remove()
+   }catch(ex){warning.textContent=ex.message}
+   finally{more.disabled=false;more.textContent='Загрузить ещё'}
+  };
+  more.click()
+ }
+
  function paint(r,down=false){
   if(!active()||r.same||state&&state.rev>r.rev)return;
   const bottom=down||!state||feed.scrollHeight-feed.clientHeight-feed.scrollTop<65;
+  if(r.owner&&!$('#removedButton')){
+   const btn=document.createElement('button');
+   btn.className='link';btn.id='removedButton';btn.innerHTML=icon('trash',16)+' Удалённые';
+   btn.style.cssText='align-self:flex-start;min-height:28px;padding:0;font-size:13px';
+   btn.onclick=archive;feed.before(btn)
+  }
   state=r;
   own.replaceChildren(avatar(r.people[r.mine]),'Мой профиль');
   const fragment=document.createDocumentFragment();
@@ -40,7 +74,7 @@ function showCampus(seq){
    const del=article.querySelector('footer button');
    if(del)del.onclick=()=>{
     $('#modalTitle').textContent='Удалить сообщение?';
-    $('#body').innerHTML=`<p class="campusText">${esc(body)}</p><button class="primary">Удалить для всех</button><button data-do="close">Отмена</button>`;
+    $('#body').innerHTML=`<p class="campusText">${esc(body)}</p><p><small>Сообщение исчезнет из чата. Владелец сможет прочитать его в течение 7 дней.</small></p><button class="primary">Удалить из чата</button><button data-do="close">Отмена</button>`;
     dlg.showModal();
     $('#body .primary').onclick=async e=>{
      e.target.disabled=true;
@@ -63,7 +97,7 @@ function showCampus(seq){
    <input type="file" id="photoPick" hidden accept="image/jpeg,image/png,image/webp">
    <div class="inline"><button id="choosePhoto">Выбрать фото</button><button class="link" id="clearPhoto">Убрать</button></div>
    <small>Изменения видны и в прошлых сообщениях.</small>
-   <details style="width:100%"><summary style="cursor:pointer">Приватность</summary><small>Участники видят твой ник и аватар. Только владелец бота может перейти из чата в твой профиль Telegram.</small></details>
+   <details style="width:100%"><summary style="cursor:pointer">Приватность</summary><small>Участники видят твой ник и аватар. Только владелец бота может перейти из чата в твой профиль Telegram. После удаления сообщения его текст и ник автора доступны владельцу ещё 7 дней.</small></details>
    <button id="saveCard" class="primary">Сохранить</button>`:state.owner?'<button id="contactCard" class="primary">Открыть в Telegram</button>':''}
    <small role="status" id="cardMsg"></small></div>`;
   const portrait=$('#portrait'),msg=$('#cardMsg');

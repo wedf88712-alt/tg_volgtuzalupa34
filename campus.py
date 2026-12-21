@@ -1,4 +1,6 @@
 """Shared Mini App chat. Only random public handles leave the normal chat API."""
+import asyncio
+import contextlib
 import hashlib
 import json
 import re
@@ -59,6 +61,14 @@ def create_member(q, uid):
     raise web.HTTPServiceUnavailable(text="Не удалось подобрать ник. Зайди ещё раз.")
 
 
+RETENTION = 7 * 86400
+
+
+def purge(store):
+    with store.transaction() as q:
+        q("DELETE FROM campus_deleted WHERE removed<=?", (int(time.time())-RETENTION,))
+
+
 def init(store):
     with store.transaction() as q:
         q("""CREATE TABLE IF NOT EXISTS campus_users(
@@ -69,6 +79,11 @@ def init(store):
         q("CREATE TABLE IF NOT EXISTS campus_state(id INTEGER PRIMARY KEY, rev BIGINT NOT NULL)")
         q("INSERT INTO campus_state VALUES(1,0) ON CONFLICT(id) DO NOTHING")
         migrate_names(q)
+        q(f"""CREATE TABLE IF NOT EXISTS campus_deleted(
+            id {auto}, nick TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL,
+            sent BIGINT NOT NULL, removed BIGINT NOT NULL, moderated INTEGER NOT NULL)""")
+        q("CREATE INDEX IF NOT EXISTS campus_expiry ON campus_deleted(removed)")
+    purge(store)
 
 
 def clean(value, size):
@@ -88,6 +103,18 @@ def execute(store, uid, owner, data):
         rec = json.loads(record[0]) if record else {}
         if rec.get("blocked") or str(rec.get("chat_id")) != uid:
             raise web.HTTPForbidden(text="Для входа нужен доступ к боту. Нажми /start в личном чате.")
+        if action == "archive":
+            if not owner:
+                raise web.HTTPForbidden(text="Только для владельца.")
+            before = data.get("before")
+            if before is None:
+                before = 2**53
+            if type(before) is not int or not 0 < before <= 2**53:
+                raise web.HTTPBadRequest()
+            rows = list(q("""SELECT id,nick,author,body,sent,removed,moderated
+                             FROM campus_deleted WHERE removed>? AND id<?
+                             ORDER BY id DESC LIMIT 26""", (now-RETENTION,before)))
+            return dict(rows=rows[:25],more=len(rows)>25)
         if action == "contact":
             if not owner:
                 raise web.HTTPForbidden(text="Только для владельца.")
@@ -132,11 +159,11 @@ def execute(store, uid, owner, data):
             mid = data.get("mid")
             if type(mid) is not int or not 0 < mid < 2**53:
                 raise web.HTTPBadRequest()
-            if owner:
-                result = q("DELETE FROM campus_posts WHERE mid=?", (mid,))
-            else:
-                result = q("DELETE FROM campus_posts WHERE mid=? AND author=?", (mid,tag))
-            if not result.rowcount:
+            result = q("""INSERT INTO campus_deleted(nick,author,body,sent,removed,moderated)
+                          SELECT u.nick,p.author,p.body,p.ts,?,CASE WHEN p.author=? THEN 0 ELSE 1 END
+                          FROM campus_posts p JOIN campus_users u ON u.tag=p.author
+                          WHERE p.mid=? AND (p.author=? OR ?=1)""", (now,tag,mid,tag,int(owner)))
+            if not result.rowcount or not q("DELETE FROM campus_posts WHERE mid=?", (mid,)).rowcount:
                 raise web.HTTPForbidden(text="Сообщение уже удалено или нет доступа.")
         elif action != "read":
             raise web.HTTPBadRequest()
@@ -156,6 +183,23 @@ def mount(app,b,identify,url,bot):
     async def setup(app):
         await b.db(init,b.store)
     app.on_startup.append(setup)
+
+    async def expiry(app):
+        async def run():
+            while True:
+                await asyncio.sleep(900)
+                try:
+                    await b.db(purge,b.store)
+                except Exception:
+                    print("Не удалось очистить архив чата, повтор через 15 минут",flush=True)
+        task = asyncio.create_task(run())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+    app.cleanup_ctx.append(expiry)
 
     async def chat(req):
         if req.content_type!='application/json' or req.headers.get('Origin',url)!=url:
