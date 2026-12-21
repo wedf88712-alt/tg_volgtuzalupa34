@@ -1,11 +1,11 @@
 "use strict";
 const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#sheet'), tg=window.Telegram?.WebApp, auth=tg?.initData||'';
 const esc=x=>String(x??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]));
-const paths={trip:'M4 16V6Q4 3 8 3H16Q20 3 20 6V16Q20 19 17 19H7Q4 19 4 16 M4 12H20 M4 7H20 M8 15H9 M15 15H16 M7 19V21 M17 19V21',trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
+const paths={chat:'M6 4h12q3 0 3 3v8q0 3-3 3h-8l-6 4v-5q-1-1-1-3V7q0-3 3-3 M8 9h8 M8 13h5',trip:'M4 16V6Q4 3 8 3H16Q20 3 20 6V16Q20 19 17 19H7Q4 19 4 16 M4 12H20 M4 7H20 M8 15H9 M15 15H16 M7 19V21 M17 19V21',trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',calendar:'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h2 M14 14h2 M8 17h2',exam:'M2 9l10-5 10 5-10 5z M6 12v5q6 5 12 0v-5 M22 9v8',note:'M5 4h14v16H5z M9 2v4 M15 2v4 M9 11h6 M9 15h4',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M16 16l5 5',pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6',prev:'M14 6l-6 6 6 6',next:'M10 6l6 6-6 6',down:'M6 9l6 6 6-6',plus:'M4 12h16 M12 4v16',check:'M4 12l5 5L20 6'};
 const icon=(k,n=20)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+paths[k]+'"/></svg>';
 const art='<svg class="art" viewBox="0 0 170 110" aria-hidden="true"><circle cx="111" cy="48" r="43" fill="#94e9de" opacity=".09"/><circle cx="111" cy="48" r="31" fill="#94e9de" opacity=".12"/><circle cx="111" cy="48" r="21" fill="#ffd69b"/><path d="M0 104Q50 52 96 65T170 41V110H0" fill="#36878d"/><path d="M4 110Q47 75 82 78T170 57V110" fill="#64c8bc"/><path d="M30 110Q93 76 170 88V110" fill="#195464"/><path d="M59 37q5 -3 9 2 3 -6 9 -5 M79 21q4 -2 6 1 2 -4 6 -4" fill="none" stroke="#dcfff7" stroke-width="1.7" stroke-linecap="round"/></svg>';
 let catalog,me={},group='',teacher='',sub=0,tab='calendar',day='',days=[],request=0,results=[],mode='group',timer,profileError='',examGroup='';
-const tabs=[['calendar','Расписание'],['search','Поиск'],['exam','Экзамены'],['note','Заметки'],['trip','Транспорт']];
+const tabs=[['calendar','Расписание'],['search','Поиск'],['exam','Экзамены'],['note','Заметки'],['trip','Транспорт'],['chat','Чат']];
 const dayName=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const fmt=(d,opts)=>new Date(d+'T12:00:00Z').toLocaleDateString('ru-RU',{...opts,timeZone:'UTC'});
 const shift=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10);
@@ -106,6 +106,7 @@ function add(){
 }
 async function render(){
  const seq=++request;header();
+ if(tab==='chat')return showCampus(seq);
  if(tab==='trip')return showTrip(seq);
  if(tab==='search'){
  main.innerHTML='<h1>Поиск</h1><p class="muted">'+catalog.groups.length+' групп · '+catalog.teachers.length+' преподавателей</p><div class="stack">'+button('pick',icon('calendar')+'Расписание группы'+icon('next'),'listbutton')+button('staff',icon('user')+'Найти преподавателя'+icon('next'),'listbutton')+button('examPick',icon('exam')+'Экзамены по группам'+icon('next'),'listbutton')+'</div>';return}

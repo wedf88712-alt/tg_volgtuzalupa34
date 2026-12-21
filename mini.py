@@ -45,7 +45,7 @@ def identify(raw, token):
         raise web.HTTPUnauthorized(text="Открой приложение заново через Telegram.")
 
 
-def create_app(info, b):
+def create_app(info, b, bot=None):
     @web.middleware
     async def guard(req, handler):
         try:
@@ -62,11 +62,12 @@ def create_app(info, b):
         )
         return resp
 
-    app = web.Application(client_max_size=16384, middlewares=[guard])
+    app = web.Application(client_max_size=24576, middlewares=[guard])
     for name, mime, path in [
         ("index.html", "text/html", "/"),
         ("app.css", "text/css", "/app.css"),
         ("trip.js", "application/javascript", "/trip.js"),
+        ("campus.js", "application/javascript", "/campus.js"),
         ("app.js", "application/javascript", "/app.js"),
     ]:
         content = (ROOT / name).read_text(encoding="utf-8-sig")
@@ -282,6 +283,8 @@ def create_app(info, b):
                 )
             )
 
+    import campus
+    campus.mount(app,b,identify,URL,bot)
     import transport
     transport.mount(app, now, identify, b.BOT_TOKEN)
     app.router.add_get("/api/catalog", index)
@@ -292,7 +295,7 @@ def create_app(info, b):
 
 
 async def start(app, b):
-    runner = web.AppRunner(create_app(app.bot_data, b), access_log=None)
+    runner = web.AppRunner(create_app(app.bot_data, b, app.bot), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT") or 3000)).start()
     app.bot_data["web_runner"] = runner

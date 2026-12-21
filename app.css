@@ -309,3 +309,24 @@ nav button.on{border-radius:14px}
 .simpleTrip .tripLead{gap:9px}
 .simpleTrip .row h1{font-size:22px}
 @media(max-width:365px){.simpleTrip .dateStep{gap:2px}.simpleTrip .dateStep button{padding:4px}.simpleTrip .row h1{font-size:19px}}
+.campus{max-width:680px;margin:auto;display:flex;flex-direction:column;gap:10px;height:calc(100dvh - 211px - env(safe-area-inset-bottom) - env(safe-area-inset-top));min-height:320px}
+.campus h1{font-size:22px;margin:0}
+.campus small,.campusProfile small{color:var(--muted);font-size:12px}
+#feed{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 4px;scrollbar-width:thin}
+#feed article{border:1px solid var(--line);border-radius:19px 19px 19px 4px;margin:0 0 10px;width:fit-content;max-width:91%;padding:10px 13px;background:var(--paper)}
+#feed .mine{margin-left:auto;background:var(--wash);border-radius:19px 19px 4px 19px}
+#feed p,.campusText{overflow-wrap:anywhere;margin:6px 0}
+#feed footer,#composer,.chatAuthor,#myCard{display:flex;gap:8px;align-items:center}
+#feed footer{justify-content:flex-end}
+#feed footer button,.chatAuthor,#myCard{padding:0;min-height:30px;background:none;color:var(--blue);font-size:13px;border:0}
+.chatAuthor{max-width:100%;text-align:left}.chatAuthor b{overflow-wrap:anywhere}
+#feed footer button{width:32px;color:var(--muted)}
+.campusAvatar{border-radius:50%;width:32px;height:32px;display:grid;place-items:center;flex:none;background:var(--accent);color:white;font-weight:700}
+.campusProfile{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;padding:12px 0}
+.campusProfile label,.campusProfile .primary{width:100%}
+.campusProfile .campusAvatar{height:80px;width:80px;font-size:30px}
+.campusProfile [hidden],#chatError:empty,body:has(.campus) #wheelLaunch{display:none!important}
+#composer button{flex:none;width:48px;height:48px;border-radius:50%;padding:0}
+#cardMsg a{color:var(--blue);text-decoration:underline}
+@media(max-width:405px){#nav button{font-size:clamp(8px,2.4vw,10px)}.campus h1{font-size:20px}}
+@media(min-width:730px){#nav{width:min(760px,96vw)}}
