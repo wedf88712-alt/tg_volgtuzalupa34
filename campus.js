@@ -4,7 +4,6 @@ function showCampus(seq){
  const call=(action,data={})=>api('/api/campus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth,action,...data})});
  main.innerHTML=`<section class="campus">
  <div class="row"><h1>Общий чат</h1><button id="myCard" class="link">${icon('user')} Мой профиль</button></div>
- <small>Здесь общаются все группы. Участники видят только ник и аватар. Владелец бота может открыть твой Telegram.</small>
  <div id="feed" role="log" aria-label="Сообщения"><p>Загружаю чат…</p></div>
  <small id="chatError" role="status"></small>
  <form id="composer"><input autocomplete="off" maxlength="500" placeholder="Сообщение" aria-label="Сообщение"><button class="primary" aria-label="Отправить">${icon('next',24)}</button></form></section>`;
@@ -63,7 +62,8 @@ function showCampus(seq){
    ${mine?`<label>Имя в чате<input id="alias" maxlength="24" autocomplete="off" value="${esc(p.name)}"></label>
    <input type="file" id="photoPick" hidden accept="image/jpeg,image/png,image/webp">
    <div class="inline"><button id="choosePhoto">Выбрать фото</button><button class="link" id="clearPhoto">Убрать</button></div>
-   <small>Изменения видны и в прошлых сообщениях. Для анонимности выбери вымышленное имя и картинку без лица.</small>
+   <small>Изменения видны и в прошлых сообщениях.</small>
+   <details style="width:100%"><summary style="cursor:pointer">Приватность</summary><small>Участники видят твой ник и аватар. Только владелец бота может перейти из чата в твой профиль Telegram.</small></details>
    <button id="saveCard" class="primary">Сохранить</button>`:state.owner?'<button id="contactCard" class="primary">Открыть в Telegram</button>':''}
    <small role="status" id="cardMsg"></small></div>`;
   const portrait=$('#portrait'),msg=$('#cardMsg');
