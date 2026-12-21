@@ -59,7 +59,7 @@ function showCampus(seq){
   $('#modalTitle').textContent=mine?'Мой профиль':'Профиль участника';
   $('#body').innerHTML=`<div class="campusProfile">
    <div id="portrait"></div><b dir="auto" class="campusText">${esc(p.name)}</b><small>Профиль чата · #${tag.slice(-6)}</small>
-   ${mine?`<label>Имя в чате<input id="alias" maxlength="24" autocomplete="off" value="${esc(p.name)}"></label>
+   ${mine?`<label>Уникальный ник<input id="alias" maxlength="24" autocomplete="off" value="${esc(p.name)}"></label>
    <input type="file" id="photoPick" hidden accept="image/jpeg,image/png,image/webp">
    <div class="inline"><button id="choosePhoto">Выбрать фото</button><button class="link" id="clearPhoto">Убрать</button></div>
    <small>Изменения видны и в прошлых сообщениях.</small>
@@ -110,7 +110,10 @@ function showCampus(seq){
   save.onclick=async()=>{
    save.disabled=true;
    try{paint(await call('profile',{name:input.value,photo}));if(msg.isConnected)dlg.close();toast('Профиль сохранён')}
-   catch(ex){msg.textContent=ex.message}finally{save.disabled=false}
+   catch(ex){
+    msg.textContent=ex.message;
+    if(ex.message.includes('ник уже занят')){input.focus();input.select()}
+   }finally{save.disabled=false}
   }
  }
  own.onclick=()=>{if(state)profile(state.mine)};

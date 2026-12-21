@@ -3,12 +3,60 @@ import hashlib
 import json
 import re
 import secrets
+import sqlite3
 import time
 import unicodedata
 from aiohttp import web
 from telegram.error import TelegramError
 
 OWNER_CHECK = "379c3a2ef84a83e7b90f5aa91f17ccbeda87675591e1aefcadd95ff821a95088"
+
+
+def nick_key(name):
+    folded = unicodedata.normalize("NFKC", name).casefold()
+    visible = ''.join(c for c in folded if unicodedata.category(c) != 'Cf'
+                      and c not in '\ufe0e\ufe0f\u034f\u3164\u1160')
+    return ' '.join(visible.split())
+
+
+def migrate_names(q):
+    if 'nick_key' not in {col[0] for col in q("SELECT * FROM campus_users LIMIT 0").description}:
+        q("ALTER TABLE campus_users ADD COLUMN nick_key TEXT NOT NULL DEFAULT ''")
+        # Prefer an explicitly saved name. Keep all existing distinct names reserved.
+        rows = list(q("SELECT tag,nick FROM campus_users ORDER BY CASE WHEN edited>0 THEN 0 ELSE 1 END,edited,tag"))
+        reserved = {nick_key(name) for _,name in rows}
+        used = set()
+        for tag,name in rows:
+            key = nick_key(name)
+            if not key or key in used:
+                base = name if key else 'Гость'
+                number = 2
+                while True:
+                    suffix = ' ' + str(number)
+                    # Keep the new nickname editable even for non-BMP characters.
+                    prefix = base.encode('utf-16-le')[:2*(24-len(suffix))].decode('utf-16-le','ignore')
+                    name = prefix.rstrip() + suffix
+                    key = nick_key(name)
+                    if key not in reserved and key not in used:
+                        break
+                    number += 1
+            used.add(key)
+            q("UPDATE campus_users SET nick=?,nick_key=? WHERE tag=?", (name,key,tag))
+        q("UPDATE campus_state SET rev=rev+1 WHERE id=1")
+    q("CREATE UNIQUE INDEX IF NOT EXISTS campus_nick_unique ON campus_users(nick_key)")
+
+
+def create_member(q, uid):
+    animal = secrets.choice(('Стриж','Панда','Енот','Кот','Кит','Сова','Лис','Шмель'))
+    tag = secrets.token_hex(8)
+    for attempt in range(12):
+        number = str(secrets.randbelow(900)+100) if attempt < 4 else secrets.token_hex(5)
+        name = animal + ' ' + number
+        result = q("INSERT INTO campus_users(uid,tag,nick,nick_key,photo) VALUES(?,?,?,?,'') ON CONFLICT(nick_key) DO NOTHING",
+                   (uid,tag,name,nick_key(name)))
+        if result.rowcount:
+            return tag,0,0
+    raise web.HTTPServiceUnavailable(text="Не удалось подобрать ник. Зайди ещё раз.")
 
 
 def init(store):
@@ -20,6 +68,7 @@ def init(store):
         q(f"CREATE TABLE IF NOT EXISTS campus_posts(mid {auto}, author TEXT NOT NULL, body TEXT NOT NULL, ts BIGINT NOT NULL)")
         q("CREATE TABLE IF NOT EXISTS campus_state(id INTEGER PRIMARY KEY, rev BIGINT NOT NULL)")
         q("INSERT INTO campus_state VALUES(1,0) ON CONFLICT(id) DO NOTHING")
+        migrate_names(q)
 
 
 def clean(value, size):
@@ -51,10 +100,7 @@ def execute(store, uid, owner, data):
             return row[0]
         me = q("SELECT tag,sent,edited FROM campus_users WHERE uid=?", (uid,)).fetchone()
         if not me:
-            tag = secrets.token_hex(8)
-            name = secrets.choice(('Стриж','Панда','Енот','Кот','Кит','Сова','Лис','Шмель')) + ' ' + str(secrets.randbelow(900)+100)
-            q("INSERT INTO campus_users(uid,tag,nick,photo) VALUES(?,?,?,'')", (uid,tag,name))
-            me = (tag,0,0)
+            me = create_member(q,uid)
         tag,sent,edited = me
         if action == "profile":
             if now-edited < 2:
@@ -64,7 +110,17 @@ def execute(store, uid, owner, data):
             # A fixed 56x56 RGB thumbnail, no file metadata, URLs or markup.
             if not isinstance(photo,str) or (photo and not re.fullmatch(r"[a-zA-Z0-9+/]{12544}",photo)):
                 raise web.HTTPBadRequest(text="Выбери другое фото.")
-            q("UPDATE campus_users SET nick=?,photo=?,edited=? WHERE tag=?", (name,photo,now,tag))
+            key = nick_key(name)
+            if not key:
+                raise web.HTTPBadRequest(text="Укажи видимый ник.")
+            conflict = sqlite3.IntegrityError
+            if store.url:
+                from psycopg.errors import UniqueViolation
+                conflict = UniqueViolation
+            try:
+                q("UPDATE campus_users SET nick=?,nick_key=?,photo=?,edited=? WHERE tag=?", (name,key,photo,now,tag))
+            except conflict:
+                raise web.HTTPConflict(text="Этот ник уже занят. Выбери другой.") from None
         elif action == "send":
             if now-sent < 3:
                 raise web.HTTPTooManyRequests(text="Между сообщениями нужно 3 секунды.")
