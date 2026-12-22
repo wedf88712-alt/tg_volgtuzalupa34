@@ -91,6 +91,7 @@ def create_app(info, b, bot=None):
         parsed = info["parsed"]
         return web.json_response(
             dict(
+                botName=bot.username if bot else "",
                 groups=parsed["groups"],
                 teachers=sorted(parsed["teachers"]),
                 examOnly=sorted(
@@ -295,7 +296,7 @@ def create_app(info, b, bot=None):
 
 
 INTRO = (
-    "🎓 Расписание ВолгГТУ в Telegram\n\n"
+    "🎓 Шарага · Расписание ВолгГТУ\n\n"
     "Пары, аудитории, экзамены и дорога до университета — в одном Mini App.\n\n"
     "Нажми «Запустить», затем «Открыть Mini App» и выбери свою группу."
 )
@@ -333,7 +334,8 @@ async def start(app, b):
         logging.warning("Не установлена кнопка Mini App: %s", type(exc).__name__)
 
 
-    await install_intro(app.bot, b)
+    if app.bot.username.lower() == b.TARGET:
+        await install_intro(app.bot, b)
 
 
 async def stop(app):

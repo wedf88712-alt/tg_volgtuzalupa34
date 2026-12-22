@@ -2082,7 +2082,7 @@ async def send_long_message(bot, chat_id, text, reply_markup=None, users=None, u
 
 
 WELCOME = (
-    "🎓 <b>Привет! Это расписание ВолгГТУ</b>\n\n"
+    "🎓 <b>Привет! Это «Шарага» · ВолгГТУ</b>\n\n"
     "Во сколько первая пара? В какой аудитории? Когда выходить из дома? "
     "Всё это можно проверить в Mini App.\n\n"
     "Там же — экзамены, заметки, поиск преподавателей и общий чат.\n\n"
@@ -2111,6 +2111,13 @@ async def menu_cmd(update, context, *, first_start=False):
     rec.pop("input_mode", None)
     if update.message:
         await delete_message_safe(context.bot, chat_id, update.message.message_id)
+    if first_start and update.effective_chat.type == "private" and previous.get("group") and not previous.get("welcome_seen") and await db(store.get, "sharaga_active_id"):
+        rec["welcome_seen"] = True
+        text = ("🎓 <b>Добро пожаловать в «Шарагу»!</b>\n\n"
+                "Твоя группа, заметки и настройки сохранены. Открой Mini App, чтобы продолжить.")
+        kb = with_mini(keyboard([("В меню", "back_menu")]))
+        await send_long_message(context.bot, chat_id, text, kb, users, uid, rec)
+        return
     if welcome:
         rec["welcome_seen"] = True
         kb = InlineKeyboardMarkup([[InlineKeyboardButton(
@@ -3016,6 +3023,78 @@ async def start_web(app):
         logging.exception("Mini App · ошибка запуска %s", type(exc).__name__)
 
 
+TARGET = "sharaga34_bot"
+
+
+def activate_sharaga(bot_id):
+    """Run before polling. Retain all user-owned data and invalidate old chat bindings."""
+    marker = "sharaga_active_id"
+    if store.get(marker):
+        if store.get(marker) != bot_id:
+            raise RuntimeError("Telegram ID нового бота не совпадает с сохранённым.")
+        return
+    if store.get("cast"):
+        raise RuntimeError("Сначала заверши рассылку или отмени её черновик.")
+    if not store.url:
+        import sqlite3
+        folder = store.path / "backups"
+        folder.mkdir(exist_ok=True, mode=0o700)
+        tmp = folder / ("transfer-" + uuid4().hex + ".tmp")
+        with store.lock:
+            snapshot = sqlite3.connect(tmp)
+            try:
+                os.chmod(tmp, 0o600)
+                store.conn.backup(snapshot)
+                if snapshot.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Не удалось проверить резервную копию.")
+                if snapshot.execute("SELECT 1 FROM sqlite_master WHERE name='campus_deleted'").fetchone():
+                    snapshot.execute("PRAGMA secure_delete=ON")
+                    snapshot.execute("DELETE FROM campus_deleted")
+                    snapshot.commit()
+            finally:
+                snapshot.close()
+        os.replace(tmp, folder / "pre-sharaga.sqlite3")
+        print("Перенос · резервная копия проверена",flush=True)
+    with store.transaction() as q:
+        users = store.users_tx(q)
+        for uid, rec in users.items():
+            for key in ("chat_id","last_bot_message_ids","screen_pages","input_mode","awaiting_sem_note",
+                        "awaiting_time","unreachable","directory","welcome_seen"):
+                rec.pop(key,None)
+            q("UPDATE profiles SET body=?,alerts=NULL WHERE uid=?", (json.dumps(rec,ensure_ascii=False),uid))
+        q("DELETE FROM settings WHERE k IN ('last','cast','welcome_description_v1_default','welcome_description_v1_ru')")
+        q("INSERT INTO settings(k,v) VALUES(?,?)",(marker,json.dumps(bot_id)))
+    print("Перенос · профилей сохранено",len(users),flush=True)
+
+
+async def select_bot():
+    global BOT_TOKEN
+    from telegram import Bot, MenuButtonWebApp
+    candidate = os.environ.get("SHARAGA_TOKEN","").strip()
+    active = store.get("sharaga_active_id")
+    if not candidate and not active:
+        return
+    try:
+        async with Bot(candidate or BOT_TOKEN) as target:
+            if target.username.lower() != TARGET or (active and target.id != active):
+                raise RuntimeError("Неверный бот")
+            if not active:
+                if (await target.get_webhook_info()).url:
+                    raise RuntimeError("У бота есть активный webhook")
+                await target.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Mini App",web_app=WebAppInfo(mini.URL)))
+                await target.get_updates(timeout=0,limit=1)
+                print("Перенос · проверены Telegram и Mini App @" + TARGET,flush=True)
+                await db(activate_sharaga,target.id)
+            BOT_TOKEN = candidate or BOT_TOKEN
+            print("Активный бот @" + TARGET,flush=True)
+    except Exception as exc:
+        if active or store.get("sharaga_active_id") or not BOT_TOKEN:
+            raise RuntimeError("Проверь токен нового бота в BotHost.") from None
+        print("Перенос не выполнен, остаётся прежний бот · "+type(exc).__name__,flush=True)
+
+
+
+
 def main() -> None:
     try:
         asyncio.get_running_loop()
@@ -3023,9 +3102,10 @@ def main() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-    if not BOT_TOKEN:
+    if not BOT_TOKEN and not os.getenv("SHARAGA_TOKEN"):
         raise RuntimeError("Укажи BOT_TOKEN в настройках хостинга.")
     count = store.init()
+    loop.run_until_complete(select_bot())
     print(f"Хранилище {store.backend} · профилей {count}", flush=True)
     app = (
         Application.builder()
