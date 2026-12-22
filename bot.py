@@ -3095,6 +3095,96 @@ async def select_bot():
 
 
 
+MOVE_KEY = "legacy_move_notice_sharaga34_v1"
+MOVE_TEXT = (
+    "📢 <b>Мы переехали! Теперь мы — «Шарага»</b>\n\n"
+    "Расписание ВолгГТУ, экзамены, заметки и общий чат теперь в @sharaga34_bot. "
+    "Твоя группа, заметки и настройки сохранены.\n\n"
+    "Нажми «Перейти в Шарагу», затем «Запустить». "
+    "Так ты откроешь Mini App и снова будешь получать включённые уведомления.\n\n"
+    "Здесь расписание больше не обновляется."
+)
+
+
+def prepare_move():
+    import sqlite3
+    path = store.path / "backups" / "pre-sharaga.sqlite3"
+    with store.transaction() as q:
+        row = q("SELECT v FROM settings WHERE k=?", (MOVE_KEY,)).fetchone()
+        if row:
+            return json.loads(row[0])
+        source = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            old = {k: json.loads(v) for k,v in source.execute("SELECT uid,body FROM profiles")}
+        finally:
+            source.close()
+        if len(old) != 9:
+            raise RuntimeError("Unexpected snapshot")
+        current = store.users_tx(q)
+        state = {str(uid): "ready" for uid in audience(old, {}, "all")
+                 if str(uid) in current and not current[str(uid)].get("blocked")}
+        q("INSERT INTO settings(k,v) VALUES(?,?)", (MOVE_KEY,json.dumps(state)))
+        return state
+
+
+def move_status(uid, expected, status):
+    with store.transaction() as q:
+        state = json.loads(q("SELECT v FROM settings WHERE k=?", (MOVE_KEY,)).fetchone()[0])
+        if state.get(uid) != expected:
+            return False
+        if status == "pending":
+            row = q("SELECT body FROM profiles WHERE uid=?", (uid,)).fetchone()
+            if not row or json.loads(row[0]).get("blocked"):
+                status = "skipped"
+        state[uid] = status
+        q("UPDATE settings SET v=? WHERE k=?", (json.dumps(state), MOVE_KEY))
+        return status != "skipped"
+
+
+async def move_notice(context):
+    from telegram import Bot
+    try:
+        if context.bot.username.lower() != TARGET or await db(store.get,"sharaga_active_id") != context.bot.id:
+            return
+        state = await db(prepare_move)
+        if "ready" in state.values():
+            async with Bot(os.environ["BOT_TOKEN"].strip()) as old:
+                if old.username.lower() != "vlgtuzalupa_bot" or old.id == context.bot.id:
+                    raise RuntimeError("Legacy identity mismatch")
+                markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "Перейти в Шарагу ↗", url="https://t.me/sharaga34_bot?start=move")]])
+                for uid,value in state.items():
+                    if value != "ready" or not await db(move_status,uid,"ready","pending"):
+                        continue
+                    status = "uncertain"
+                    for attempt in range(2):
+                        try:
+                            await old.send_message(chat_id=int(uid), text=MOVE_TEXT, parse_mode="HTML",
+                                                   reply_markup=markup, disable_web_page_preview=True)
+                            status = "sent"
+                            break
+                        except RetryAfter as exc:
+                            status = "limited"
+                            delay = exc.retry_after
+                            seconds = delay.total_seconds() if hasattr(delay,"total_seconds") else delay
+                            if attempt or seconds > 30:
+                                break
+                            await asyncio.sleep(seconds+1)
+                            status = "uncertain"
+                        except (Forbidden,BadRequest):
+                            status = "unavailable"
+                            break
+                        except TelegramError:
+                            break
+                    await db(move_status,uid,"pending",status)
+        state = await db(store.get,MOVE_KEY)
+        counts = Counter(state.values())
+        print(f"Переезд · адресатов {len(state)} · отправлено {counts['sent']} · недоступно {counts['unavailable']} · пропущено {counts['skipped']} · лимит {counts['limited']} · без подтверждения {counts['pending']+counts['uncertain']}",flush=True)
+    except Exception as exc:
+        print("Переезд · ошибка оповещения " + type(exc).__name__,flush=True)
+
+
+
 def main() -> None:
     try:
         asyncio.get_running_loop()
@@ -3153,6 +3243,7 @@ def main() -> None:
 
     app.bot_data["exams"] = read_exams()
     teacher_exams(parsed, app.bot_data["exams"])
+    app.job_queue.run_once(move_notice, when=3, name='legacy_move_once')
     app.job_queue.run_once(make_backup, when=5, name="startup_backup")
     app.job_queue.run_daily(make_backup, time=time(3, 10, tzinfo=TZ), name="daily_backup")
     app.job_queue.run_repeating(refresh_exams, interval=21600, first=10, name="exam_refresh")
