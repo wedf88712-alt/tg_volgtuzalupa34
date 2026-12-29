@@ -822,6 +822,36 @@ def parse_exams(raw):
                     groups[name].append(item)
 
         if rows[header][0].lower() == "группы":
+            if isinstance(sheet, ModernSheet):
+                # XLSX can store the separator on either side of the day boundary.
+                first = header + 1
+                for end in range(first, len(rows)):
+                    if end + 1 < len(rows):
+                        bottom = sheet.sheet.cell(end + 1, 1).border.bottom
+                        top = sheet.sheet.cell(end + 2, 1).border.top
+                        if not (getattr(bottom, "style", None) or getattr(top, "style", None)):
+                            continue
+                    block = range(first, end + 1)
+                    first = end + 1
+                    dates = {m.groups() for r in block if (m := re.match(
+                        r"(\d+) (дек|янв|фев)", rows[r][0].lower()))}
+                    if len(dates) != 1:
+                        continue
+                    day, month = dates.pop()
+                    for c in columns:
+                        for r in block:
+                            match = re.search(r"(?<!\w)(?:(\d{1,2}:\d{2})\s*)?экз(?:амен)?\b\.?\s*(.*)", rows[r][c], re.I)
+                            if not match:
+                                continue
+                            title = next((rows[j][c] for j in (r-1, r-2)
+                                          if j in block and re.match(r"[А-ЯЁA-Z]", rows[j][c])), "")
+                            clock, room = match.groups()
+                            after = [rows[j][c] for j in (r+1, r+2) if j in block and rows[j][c]]
+                            if not room and after and re.match(r"^(?:[А-ЯA-Z]-)?\d", after[0]):
+                                room = after.pop(0)
+                            add(c, int(day), {"дек":12, "янв":1, "фев":2}[month],
+                                clock or "", title, after[0] if after else "", room)
+                continue
             # In FPIK sheets the day label is centred inside a bordered block.
             start = header + 1
             for end in range(start, len(rows)):
