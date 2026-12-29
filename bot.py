@@ -36,7 +36,7 @@ from telegram.ext import (
     filters,
 )
 
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+BOT_TOKEN = os.environ.get("SHARAGA_TOKEN", "").strip()
 BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 EXCEL_FILE = os.path.join(BOT_DIR, "ОН_ФТКМ_3 курс(3).xls")
 DATA = Path(os.environ.get("DATA_DIR") or Path(BOT_DIR) / "data")
@@ -967,7 +967,7 @@ async def refresh_exams(context):
     teacher_exams(context.bot_data["parsed"], files)
     context.bot_data.update(exams=files, exam_sync=f"Экзамены · проверено {checked}, ошибок {errors}")
     if not checked or errors:
-        await alert(context, context.bot_data["exam_sync"])
+        print(context.bot_data["exam_sync"], flush=True)
 
 
 def exam_screen(files, group, data):
@@ -3026,165 +3026,13 @@ async def start_web(app):
 TARGET = "sharaga34_bot"
 
 
-def activate_sharaga(bot_id):
-    """Run before polling. Retain all user-owned data and invalidate old chat bindings."""
-    marker = "sharaga_active_id"
-    if store.get(marker):
-        if store.get(marker) != bot_id:
-            raise RuntimeError("Telegram ID нового бота не совпадает с сохранённым.")
-        return
-    if store.get("cast"):
-        raise RuntimeError("Сначала заверши рассылку или отмени её черновик.")
-    if not store.url:
-        import sqlite3
-        folder = store.path / "backups"
-        folder.mkdir(exist_ok=True, mode=0o700)
-        tmp = folder / ("transfer-" + uuid4().hex + ".tmp")
-        with store.lock:
-            snapshot = sqlite3.connect(tmp)
-            try:
-                os.chmod(tmp, 0o600)
-                store.conn.backup(snapshot)
-                if snapshot.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                    raise RuntimeError("Не удалось проверить резервную копию.")
-                if snapshot.execute("SELECT 1 FROM sqlite_master WHERE name='campus_deleted'").fetchone():
-                    snapshot.execute("PRAGMA secure_delete=ON")
-                    snapshot.execute("DELETE FROM campus_deleted")
-                    snapshot.commit()
-            finally:
-                snapshot.close()
-        os.replace(tmp, folder / "pre-sharaga.sqlite3")
-        print("Перенос · резервная копия проверена",flush=True)
-    with store.transaction() as q:
-        users = store.users_tx(q)
-        for uid, rec in users.items():
-            for key in ("chat_id","last_bot_message_ids","screen_pages","input_mode","awaiting_sem_note",
-                        "awaiting_time","unreachable","directory","welcome_seen"):
-                rec.pop(key,None)
-            q("UPDATE profiles SET body=?,alerts=NULL WHERE uid=?", (json.dumps(rec,ensure_ascii=False),uid))
-        q("DELETE FROM settings WHERE k IN ('last','cast','welcome_description_v1_default','welcome_description_v1_ru')")
-        q("INSERT INTO settings(k,v) VALUES(?,?)",(marker,json.dumps(bot_id)))
-    print("Перенос · профилей сохранено",len(users),flush=True)
-
-
 async def select_bot():
-    global BOT_TOKEN
-    from telegram import Bot, MenuButtonWebApp
-    candidate = os.environ.get("SHARAGA_TOKEN","").strip()
-    active = store.get("sharaga_active_id")
-    if not candidate and not active:
-        return
-    try:
-        async with Bot(candidate or BOT_TOKEN) as target:
-            if target.username.lower() != TARGET or (active and target.id != active):
-                raise RuntimeError("Неверный бот")
-            if not active:
-                if (await target.get_webhook_info()).url:
-                    raise RuntimeError("У бота есть активный webhook")
-                await target.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Mini App",web_app=WebAppInfo(mini.URL)))
-                await target.get_updates(timeout=0,limit=1)
-                print("Перенос · проверены Telegram и Mini App @" + TARGET,flush=True)
-                await db(activate_sharaga,target.id)
-            BOT_TOKEN = candidate or BOT_TOKEN
-            print("Активный бот @" + TARGET,flush=True)
-    except Exception as exc:
-        if active or store.get("sharaga_active_id") or not BOT_TOKEN:
-            raise RuntimeError("Проверь токен нового бота в BotHost.") from None
-        print("Перенос не выполнен, остаётся прежний бот · "+type(exc).__name__,flush=True)
-
-
-
-
-MOVE_KEY = "legacy_move_notice_sharaga34_v1"
-MOVE_TEXT = (
-    "📢 <b>Мы переехали! Теперь мы — «Шарага | ВолгГТУ»</b>\n\n"
-    "Вы писали, что прежнее название понравилось не всем. Мы вас услышали и сменили его. "
-    "Спасибо за обратную связь!\n\n"
-    "📍 <b>Новый бот — @sharaga34_bot</b>\n"
-    "Группа, заметки и настройки сохранены. Чтобы снова получать уведомления, "
-    "нажми «Перейти в Шарагу», а затем «Запустить».\n\n"
-    "💬 Если и новое название тебе не по душе, напиши мне в личку — "
-    "@vipkaza_x. Буду рад твоим идеям!"
-)
-
-
-def prepare_move():
-    import sqlite3
-    path = store.path / "backups" / "pre-sharaga.sqlite3"
-    with store.transaction() as q:
-        row = q("SELECT v FROM settings WHERE k=?", (MOVE_KEY,)).fetchone()
-        if row:
-            return json.loads(row[0])
-        source = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-        try:
-            old = {k: json.loads(v) for k,v in source.execute("SELECT uid,body FROM profiles")}
-        finally:
-            source.close()
-        if len(old) != 9:
-            raise RuntimeError("Unexpected snapshot")
-        current = store.users_tx(q)
-        state = {str(uid): "ready" for uid in audience(old, {}, "all")
-                 if str(uid) in current and not current[str(uid)].get("blocked")}
-        q("INSERT INTO settings(k,v) VALUES(?,?)", (MOVE_KEY,json.dumps(state)))
-        return state
-
-
-def move_status(uid, expected, status):
-    with store.transaction() as q:
-        state = json.loads(q("SELECT v FROM settings WHERE k=?", (MOVE_KEY,)).fetchone()[0])
-        if state.get(uid) != expected:
-            return False
-        if status == "pending":
-            row = q("SELECT body FROM profiles WHERE uid=?", (uid,)).fetchone()
-            if not row or json.loads(row[0]).get("blocked"):
-                status = "skipped"
-        state[uid] = status
-        q("UPDATE settings SET v=? WHERE k=?", (json.dumps(state), MOVE_KEY))
-        return status != "skipped"
-
-
-async def move_notice(context):
     from telegram import Bot
-    try:
-        if context.bot.username.lower() != TARGET or await db(store.get,"sharaga_active_id") != context.bot.id:
-            return
-        state = await db(prepare_move)
-        if "ready" in state.values():
-            async with Bot(os.environ["BOT_TOKEN"].strip()) as old:
-                if old.username.lower() != "vlgtuzalupa_bot" or old.id == context.bot.id:
-                    raise RuntimeError("Legacy identity mismatch")
-                markup = InlineKeyboardMarkup([[InlineKeyboardButton(
-                    "Перейти в Шарагу ↗", url="https://t.me/sharaga34_bot?start=move")]])
-                for uid,value in state.items():
-                    if value != "ready" or not await db(move_status,uid,"ready","pending"):
-                        continue
-                    status = "uncertain"
-                    for attempt in range(2):
-                        try:
-                            await old.send_message(chat_id=int(uid), text=MOVE_TEXT, parse_mode="HTML",
-                                                   reply_markup=markup, disable_web_page_preview=True)
-                            status = "sent"
-                            break
-                        except RetryAfter as exc:
-                            status = "limited"
-                            delay = exc.retry_after
-                            seconds = delay.total_seconds() if hasattr(delay,"total_seconds") else delay
-                            if attempt or seconds > 30:
-                                break
-                            await asyncio.sleep(seconds+1)
-                            status = "uncertain"
-                        except (Forbidden,BadRequest):
-                            status = "unavailable"
-                            break
-                        except TelegramError:
-                            break
-                    await db(move_status,uid,"pending",status)
-        state = await db(store.get,MOVE_KEY)
-        counts = Counter(state.values())
-        print(f"Переезд · адресатов {len(state)} · отправлено {counts['sent']} · недоступно {counts['unavailable']} · пропущено {counts['skipped']} · лимит {counts['limited']} · без подтверждения {counts['pending']+counts['uncertain']}",flush=True)
-    except Exception as exc:
-        print("Переезд · ошибка оповещения " + type(exc).__name__,flush=True)
-
+    active = store.get("sharaga_active_id")
+    async with Bot(BOT_TOKEN) as target:
+        if target.username.lower() != TARGET or (active and target.id != active):
+            raise RuntimeError("Разрешён только @" + TARGET)
+        print("Активный бот @" + TARGET + " · режим Шарага", flush=True)
 
 
 def main() -> None:
@@ -3194,8 +3042,8 @@ def main() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-    if not BOT_TOKEN and not os.getenv("SHARAGA_TOKEN"):
-        raise RuntimeError("Укажи BOT_TOKEN в настройках хостинга.")
+    if not BOT_TOKEN:
+        raise RuntimeError("Укажи SHARAGA_TOKEN в настройках хостинга.")
     count = store.init()
     loop.run_until_complete(select_bot())
     print(f"Хранилище {store.backend} · профилей {count}", flush=True)
@@ -3245,7 +3093,6 @@ def main() -> None:
 
     app.bot_data["exams"] = read_exams()
     teacher_exams(parsed, app.bot_data["exams"])
-    app.job_queue.run_once(move_notice, when=3, name='legacy_move_once')
     app.job_queue.run_once(make_backup, when=5, name="startup_backup")
     app.job_queue.run_daily(make_backup, time=time(3, 10, tzinfo=TZ), name="daily_backup")
     app.job_queue.run_repeating(refresh_exams, interval=21600, first=10, name="exam_refresh")
