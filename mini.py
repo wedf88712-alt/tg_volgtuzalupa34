@@ -52,6 +52,11 @@ def create_app(info, b, bot=None):
             resp = await handler(req)
         except web.HTTPException as err:
             resp = web.Response(status=err.status, text=err.text)
+        except Exception as exc:
+            b.report_error("Mini App · запрос · " + type(exc).__name__)
+            raise
+        if resp.status >= 500:
+            b.report_error(f"Mini App · HTTP {resp.status}")
         resp.headers.update(
             {
                 "Cache-Control": "no-store",
@@ -287,7 +292,7 @@ def create_app(info, b, bot=None):
     import campus
     campus.mount(app,b,identify,URL,bot)
     import transport
-    transport.mount(app, now, identify, b.BOT_TOKEN)
+    transport.mount(app, now, identify, b.BOT_TOKEN, b.report_error)
     app.router.add_get("/api/catalog", index)
     app.router.add_get("/api/week", week)
     app.router.add_get("/api/exams", exams)
@@ -316,7 +321,7 @@ async def install_intro(bot, b):
                 await b.db(b.store.put, key, True)
                 print("Mini App · описание подтверждено " + (lang or "default"), flush=True)
         except Exception as exc:
-            logging.warning("Не удалось обновить описание бота (%s)", type(exc).__name__)
+            b.report_error("Mini App · описание · " + type(exc).__name__)
 
 
 async def start(app, b):
@@ -331,7 +336,7 @@ async def start(app, b):
         )
         print("Mini App · кнопка Telegram установлена", flush=True)
     except TelegramError as exc:
-        logging.warning("Не установлена кнопка Mini App: %s", type(exc).__name__)
+        b.report_error("Mini App · кнопка · " + type(exc).__name__)
 
 
     if app.bot.username.lower() == b.TARGET:
