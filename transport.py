@@ -159,7 +159,7 @@ def rail_trips(rows,station,selected):
     return result
 
 
-def mount(app, now, identify, token):
+def mount(app, now, identify, token, report=lambda message: None):
     directory = json.loads(Path(__file__).with_name('transit.json').read_text(encoding='utf-8-sig'))
     payload = web.json_response(dict(entries=directory, routing=bool(KEY))).body
     cache, calls, pending = OrderedDict(), deque(), {}
@@ -183,7 +183,8 @@ def mount(app, now, identify, token):
                         raise ValueError()
                     raw = await resp.read()
                 result = await asyncio.to_thread(departures, raw.decode('utf-8'), key)
-            except (ClientError, TimeoutError, ValueError):
+            except (ClientError, TimeoutError, ValueError) as exc:
+                report("Транспорт · прибытие · " + type(exc).__name__)
                 result = []
         cache[url] = (time.monotonic() + (1800 if result else 60), result)
         if len(cache) > 160:
@@ -292,8 +293,8 @@ def mount(app, now, identify, token):
                         if observed.tzinfo and -90 <= age <= 600:
                             traffic_cache.update(score=int(item['level']), timestamp=observed.timestamp(),
                                                  retry=time.monotonic()+120)
-                except (ClientError, TimeoutError, KeyError, ValueError, TypeError, AttributeError):
-                    pass
+                except (ClientError, TimeoutError, KeyError, ValueError, TypeError, AttributeError) as exc:
+                    report("Транспорт · прогноз · " + type(exc).__name__)
         stamp = traffic_cache.get('timestamp', 0)
         if time.time() - stamp > 600:
             raise web.HTTPServiceUnavailable(text='Нет свежего балла пробок')
@@ -318,7 +319,8 @@ def mount(app, now, identify, token):
                     if not all(isinstance(current.get(k),(float,int)) for k in fields.split(',')):
                         raise ValueError()
                     wx.update(refresh=time.monotonic()+600,current=current,hourly=data['hourly'],stamp=now())
-                except (ClientError,TimeoutError,KeyError,ValueError,TypeError):
+                except (ClientError,TimeoutError,KeyError,ValueError,TypeError) as exc:
+                    report('Погода · ' + type(exc).__name__)
                     wx['refresh']=time.monotonic()+90
         if not wx.get('stamp') or now()-wx['stamp']>timedelta(minutes=45):
             raise web.HTTPServiceUnavailable(text='Погода временно недоступна')
