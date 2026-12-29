@@ -11,6 +11,7 @@ import logging
 from storage import Store
 from contextlib import nullcontext
 from collections import Counter, OrderedDict
+from threading import Lock
 from telegram.ext import AIORateLimiter
 import zipfile
 from functools import wraps
@@ -476,7 +477,7 @@ def read_catalog(filepath, folder):
     try:
         seed_schedules(folder)
     except (OSError, zipfile.BadZipFile) as exc:
-        print(f"Не удалось прочитать schedules.zip: {exc}", flush=True)
+        report_error("Архив расписаний · " + type(exc).__name__)
     parsed = {}
     digest = hashlib.sha256()
     files = [Path(filepath)] + sorted(folder.glob("*.xls*"))
@@ -491,6 +492,7 @@ def read_catalog(filepath, folder):
             if file == Path(filepath):
                 raise
             skipped += 1
+            report_error("Чтение расписания · " + type(exc).__name__)
             print(f"Пропущен файл {file.name}: {type(exc).__name__}", flush=True)
             continue
         for name, gs in part.get("mentions", {}).items():
@@ -560,6 +562,8 @@ async def refresh_catalog(context):
     folder = Path(EXCEL_FILE).with_name("schedules")
     found, errors = await asyncio.to_thread(sync_catalog, folder)
     context.bot_data["sync"] = f"Ссылок на таблицы: {found} · ошибок загрузки или разбора: {errors}"
+    if errors or not found:
+        report_error("Расписание · " + context.bot_data["sync"])
     if found or folder.exists():
         await reload_catalog(context.bot_data)
         print(
@@ -925,7 +929,8 @@ def read_exams():
     try:
         source = EXAM_CACHE if EXAM_CACHE.exists() else Path(__file__).with_name("exams.json")
         return json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        report_error("Чтение экзаменов · " + type(exc).__name__)
         return {}
 
 
@@ -997,6 +1002,8 @@ async def refresh_exams(context):
     teacher_exams(context.bot_data["parsed"], files)
     context.bot_data.update(exams=files, exam_sync=f"Экзамены · проверено {checked}, ошибок {errors}")
     if not checked or errors:
+        report_error(context.bot_data["exam_sync"])
+    else:
         print(context.bot_data["exam_sync"], flush=True)
 
 
@@ -1839,6 +1846,7 @@ async def broadcast_tick(context):
                         msg = await deliver(context.bot, int(uid), state)
                         result, mid = "sent", msg.message_id
         except RetryAfter as exc:
+            report_error("Рассылка · лимит Telegram")
             await db(store.transition, ident, uid, "unknown", source)
             state["resume_at"] = epoch() + retry_seconds(exc)
             await db(store.put, "cast", state)
@@ -1852,8 +1860,10 @@ async def broadcast_tick(context):
                         users[uid]["unreachable"] = True
                         await db(store.save, users)
         except BadRequest:
+            report_error("Рассылка · BadRequest")
             result = "failed"
-        except NetworkError:
+        except NetworkError as exc:
+            report_error("Рассылка · " + type(exc).__name__)
             # Telegram may already have accepted the send. Avoid a duplicate on restart.
             pass
         await db(store.transition, ident, uid, "unknown", result, mid)
@@ -2378,8 +2388,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         raise
     except TimedOut:
-        # The acknowledgement may have arrived. Handle this update once.
-        pass
+        report_error("Telegram · тайм-аут ответа на кнопку")
     parsed = context.bot_data["parsed"]
     uid = str(query.from_user.id)
     chat_id = query.message.chat_id
@@ -2938,21 +2947,50 @@ async def make_backup(context):
         return count
 
 
+_pending_errors = Counter()
+_error_lock = Lock()
+
+
+def report_error(reason):
+    # Only pass internal labels and exception types, never user input or raw exceptions.
+    logging.warning("%s", reason)
+    with _error_lock:
+        _pending_errors[reason] += 1
+
+
 async def alert(context, reason):
-    now = epoch()
-    key = "alert:" + reason
-    if now - context.bot_data.get(key, 0) < 1800:
+    report_error(reason)
+
+
+async def flush_errors(context):
+    owner = owner_id()
+    if not owner or context.bot_data.get("alert_resume", 0) > epoch():
         return
-    context.bot_data[key] = now
-    if owner_id():
-        try:
-            await context.bot.send_message(chat_id=int(owner_id()), text="⚠️ " + reason)
-        except TelegramError:
-            logging.warning("Не удалось уведомить владельца")
+    with _error_lock:
+        batch = dict(list(_pending_errors.items())[:15])
+    if not batch:
+        return
+    lines = ["⚠️ Шарага · ошибки · " + datetime.now(TZ).strftime("%d.%m %H:%M")]
+    for reason, count in batch.items():
+        lines.append("• " + reason[:180] + (f" ×{count}" if count > 1 else ""))
     try:
-        await db(store.log, reason)
-    except Exception:
-        logging.warning("Журнал базы недоступен")
+        await context.bot.send_message(chat_id=int(owner), text="\n".join(lines))
+    except RetryAfter as exc:
+        context.bot_data["alert_resume"] = epoch() + retry_seconds(exc)
+        return
+    except TelegramError as exc:
+        logging.warning("Не удалось уведомить владельца: %s", type(exc).__name__)
+        context.bot_data["alert_resume"] = epoch() + 60
+        return
+    with _error_lock:
+        for reason, count in batch.items():
+            _pending_errors[reason] -= count
+            if not _pending_errors[reason]:
+                del _pending_errors[reason]
+    try:
+        await db(store.log, "\n".join(lines[1:]))
+    except Exception as exc:
+        logging.warning("Журнал базы недоступен: %s", type(exc).__name__)
 
 
 async def dispatch_one(context, uid):
@@ -2985,6 +3023,7 @@ async def dispatch_one(context, uid):
                     context.bot, int(uid), text, reply_markup=keyboard([("Открыть меню", "open_home")])
                 )
             except RetryAfter as exc:
+                report_error("Уведомления · лимит Telegram")
                 info["pause_until"] = epoch() + retry_seconds(exc)
                 sent["keys"].remove(key)
                 rec["seen_revision"] = previous
@@ -3040,17 +3079,21 @@ async def handle_bot_error(update, context):
         and not isinstance(error, BadRequest)
     ):
         reason = "Bad Gateway" if "bad gateway" in str(error).lower() else type(error).__name__
-        log.warning("Сбой получения обновлений Telegram (%s). Повтор автоматический.", reason)
+        report_error("Получение обновлений Telegram · " + reason)
         return
     log.error("Ошибка обработки события Telegram", exc_info=error)
-    await alert(context, "Ошибка бота · " + type(error).__name__)
+    labels = {"exam_refresh": "Экзамены", "catalog_refresh": "Расписание",
+              "startup_backup": "Резервная копия", "daily_backup": "Резервная копия",
+              "owner_broadcast": "Рассылка", "minute_schedule_dispatch": "Уведомления"}
+    source = labels.get(getattr(getattr(context, "job", None), "name", None), "Обработка события")
+    report_error(source + " · " + type(error).__name__)
 
 
 async def start_web(app):
     try:
         await mini.start(app, sys.modules[__name__])
     except Exception as exc:
-        logging.exception("Mini App · ошибка запуска %s", type(exc).__name__)
+        report_error("Mini App · запуск · " + type(exc).__name__)
 
 
 TARGET = "sharaga34_bot"
@@ -3062,7 +3105,7 @@ async def select_bot():
     async with Bot(BOT_TOKEN) as target:
         if target.username.lower() != TARGET or (active and target.id != active):
             raise RuntimeError("Разрешён только @" + TARGET)
-        print("Активный бот @" + TARGET + " · режим Шарага", flush=True)
+        print("Активный бот @" + TARGET + " · режим Шарага · отчёты v22", flush=True)
 
 
 def main() -> None:
@@ -3123,6 +3166,8 @@ def main() -> None:
 
     app.bot_data["exams"] = read_exams()
     teacher_exams(parsed, app.bot_data["exams"])
+    app.job_queue.run_repeating(flush_errors, interval=20, first=5, name="owner_errors",
+                                job_kwargs={"max_instances": 1, "coalesce": True})
     app.job_queue.run_once(make_backup, when=5, name="startup_backup")
     app.job_queue.run_daily(make_backup, time=time(3, 10, tzinfo=TZ), name="daily_backup")
     app.job_queue.run_repeating(refresh_exams, interval=21600, first=10, name="exam_refresh")
@@ -3146,4 +3191,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as failure:
+        async def notify_failure(kind):
+            from telegram import Bot
+            async with Bot(BOT_TOKEN) as sender:
+                if sender.username.lower() == TARGET:
+                    await sender.send_message(chat_id=int(owner_id()), text="⚠️ Шарага · аварийная остановка · " + kind)
+        if BOT_TOKEN and owner_id():
+            try:
+                asyncio.run(notify_failure(type(failure).__name__))
+            except Exception:
+                logging.warning("Не удалось отправить отчёт об остановке")
+        raise
