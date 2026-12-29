@@ -190,8 +190,8 @@ def mount(app,b,identify,url,bot):
                 await asyncio.sleep(900)
                 try:
                     await b.db(purge,b.store)
-                except Exception:
-                    print("Не удалось очистить архив чата, повтор через 15 минут",flush=True)
+                except Exception as exc:
+                    b.report_error("Чат · очистка архива · " + type(exc).__name__)
         task = asyncio.create_task(run())
         try:
             yield
@@ -220,8 +220,8 @@ def mount(app,b,identify,url,bot):
             if bot:
                 try:
                     username=(await bot.get_chat(int(result))).username
-                except TelegramError:
-                    pass
+                except TelegramError as exc:
+                    b.report_error("Чат · профиль Telegram · " + type(exc).__name__)
             return web.json_response(dict(id=result,username=username))
         return web.json_response(result)
     app.router.add_post('/api/campus',chat)
